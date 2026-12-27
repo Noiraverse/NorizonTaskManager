@@ -80,7 +80,7 @@ fn version_block(version: text) -> [int] or mistake
   # No flags, for Windows NT, a program, and no time.
   for n in [63, 0, 262148, 1, 0, 0, 0]
     push_int32(fixed, n)
-  let texts = [text_block("CompanyName", "Noiraverse"), text_block("FileDescription", "Task Radar"), text_block("FileVersion", version), text_block("InternalName", "TaskRadar"), text_block("LegalCopyright", "Copyright 2026 Khoa D. Vo, founder of NoirMoon, PolyForm Noncommercial License 1.0.0"), text_block("OriginalFilename", "TaskRadar.exe"), text_block("ProductName", "Task Radar"), text_block("ProductVersion", version)]
+  let texts = [text_block("CompanyName", "Noiraverse"), text_block("FileDescription", "Task Radar"), text_block("FileVersion", version), text_block("InternalName", "TaskRadar"), text_block("LegalCopyright", "Copyright 2026 Khoa D. Vo, PolyForm Noncommercial License 1.0.0"), text_block("OriginalFilename", "TaskRadar.exe"), text_block("ProductName", "Task Radar"), text_block("ProductVersion", version)]
   # 040904B0 is English in Unicode, and so are the two numbers after it.
   let strings = block("StringFileInfo", true, 0, [], [block("040904B0", true, 0, [], texts)])
   let languages = block("VarFileInfo", true, 0, [], [block("Translation", false, 4, [9, 4, 176, 4], [])])
