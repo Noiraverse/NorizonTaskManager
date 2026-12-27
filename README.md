@@ -2,7 +2,7 @@
 
 # Task Radar
 
-An open-source task manager, for Windows first, made with [Noira](https://github.com/Noiraverse/Noira) and [Noice](https://github.com/Noiraverse/Noice).
+A source-available task manager, for Windows first, made with [Noira](https://github.com/Noiraverse/Noira) and [Noice](https://github.com/Noiraverse/Noice).
 
 ![Task Radar with a list of programs and three small charts](assets/pictures/task_radar.png)
 
@@ -99,4 +99,10 @@ Task Radar keeps an eye on what your PC is busy with. Until version 0.0.22 it wa
 
 ## License
 
-[Apache 2.0](LICENSE)
+Task Radar is source-available: you can read the code, and use, change and share it for noncommercial purposes under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial use needs a separate license from [Khoa](https://github.com/kynthesis). Versions up to 0.1.16 were published under the Apache License 2.0 and stay under it.
+
+Required Notice: Copyright 2026 Khoa D. Vo (https://github.com/Noiraverse/TaskRadar)
+
+We can't merge code from others yet, because that needs an agreement with each contributor first.
+
+The program also contains Noira and [Noice](https://github.com/Noiraverse/Noice), which stay under the Apache License 2.0, and smaller parts of others. `NOTICES.txt` in Noice's folder names them all with their licenses, and has to be next to the program when you share it.

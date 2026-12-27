@@ -19,6 +19,6 @@ Without the 500, version 0.0.13 opened in 5.9 ms against 12.7 ms. btop shows mor
 2. Terminal: try it in Windows Terminal. It has only run in the classic console so far.
 3. The full race on Windows, on an open screen and with the Task Manager of Windows. [goals.md](goals.md) has what was measured on a hidden desktop.
 4. Startup programs: list Store apps and scheduled tasks too, and switch those for everyone, which needs an administrator.
-5. A signature, so that Windows warns people less. SignPath signs open-source projects for free, but only after a first release.
+5. A signature, so that Windows warns people less. That costs money, because SignPath only signs open-source projects for free, and Task Radar is source-available.
 6. Say when there is a new version.
 7. Processes as a tree, priority, services.

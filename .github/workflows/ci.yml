@@ -54,7 +54,7 @@ jobs:
       - name: Put together what gets published
         run: |
           mkdir build/release
-          cp build/TaskRadar.exe build/TaskRadar-Setup.exe libraries/noice/NOTICES.txt build/release
+          cp build/TaskRadar.exe build/TaskRadar-Setup.exe libraries/noice/NOTICES.txt LICENSE.md build/release
           cd build/release
           sha256sum --text *.exe | tee SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
