@@ -103,6 +103,6 @@ Task Radar is source-available: you can read the code, and use, change and share
 
 Required Notice: Copyright 2026 Khoa D. Vo (https://github.com/Noiraverse/TaskRadar)
 
-You can contribute too. [Contributing](CONTRIBUTING.md) explains how, and which agreement you sign first.
+You can contribute too. [Contributing](CONTRIBUTING.md) explains how, and which agreement comes with it.
 
 The program also contains Noira and [Noice](https://github.com/Noiraverse/Noice), which stay under the Apache License 2.0, and smaller parts of others. `NOTICES.txt` in Noice's folder names them all with their licenses, and has to be next to the program when you share it.
