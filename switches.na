@@ -12,7 +12,7 @@ const most_changes = 500
 
 # `everyone` is for all people who use the PC, not only for this one. `list` is where Windows keeps whether it is on, and `id` its
 # name there: the name of the value, or of the file with its ending. `known` is false when Windows wrote something there that
-# Task Radar doesn't understand.
+# Norizon Task Manager doesn't understand.
 record StartEntry name="" command="" everyone=false on=true list="Run" id="" known=true
 
 # One change, as a line of the history has it. `on` is what the program was switched to.
@@ -28,7 +28,7 @@ fn is_known(v: Value) -> bool
     return true
   return v.kind == 3 and v.size == 12 and get_int32(v.data, 0) >= 0 and get_int32(v.data, 0) <= 7
 
-# An odd first byte says off. This also holds for those that Task Radar doesn't switch.
+# An odd first byte says off. This also holds for those that Norizon Task Manager doesn't switch.
 fn says_off(v: Value) -> bool
   return v.found and v.size > 0 and get_byte(v.data, 0) % 2 == 1
 
@@ -59,9 +59,9 @@ fn is_there(entry: StartEntry) -> bool
 # Why an entry can't be switched at all, or "".
 fn why_not(entry: StartEntry) -> text
   if entry.everyone
-    return f"{entry.name} starts for everyone on this PC. Only an administrator may switch that, and Task Radar can't ask for one yet."
+    return f"{entry.name} starts for everyone on this PC. Only an administrator may switch that, and Norizon Task Manager can't ask for one yet."
   if not entry.known or entry.id == ""
-    return f"Windows keeps the state of {entry.name} in a way that Task Radar doesn't know, so it doesn't touch it. Use the Task Manager of Windows for this one."
+    return f"Windows keeps the state of {entry.name} in a way that Norizon Task Manager doesn't know, so it doesn't touch it. Use the Task Manager of Windows for this one."
   return ""
 
 # Gives "" when it is done, and otherwise why nothing changed. It looks again first, because Windows or another program can have
@@ -83,7 +83,7 @@ fn switch_entry(entry: StartEntry, on: bool) -> text
   let data = switched(now, on)
   let result = put_value(for_me, approved_path + entry.list, entry.id, data)
   if result != 0
-    return f"Windows didn't let Task Radar switch {entry.name} ({result})."
+    return f"Windows didn't let Norizon Task Manager switch {entry.name} ({result})."
   let after = approved(for_me, entry.list, entry.id)
   let same = after.found and after.kind == 3 and after.size == 12
   if same

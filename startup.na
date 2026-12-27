@@ -94,7 +94,7 @@ fn read_startup(s: Startup, demo: bool)
   fill_startup(s)
 
 fn load_changes(s: Startup)
-  let folder = noice.app_folder("Task Radar") else
+  let folder = noice.app_folder("Norizon Task Manager") else
     return
   s.file = folder + "/startup history.txt"
   if exists(s.file)
@@ -163,7 +163,7 @@ fn change_entry(s: Startup, which: int, on: bool, demo: bool)
     what = f"{one.name} starts with Windows again"
   s.said = what + "."
   if s.file != "" and exists(s.file)
-    # A second window of Task Radar may have added something.
+    # A second window of Norizon Task Manager may have added something.
     let there = read_file(s.file) else text_of_changes(s.changes)
     s.changes = changes_in(there)
   push(s.changes, change)

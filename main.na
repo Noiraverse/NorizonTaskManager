@@ -1,4 +1,4 @@
-# Task Radar: shows what the PC is busy with, and ends programs.
+# Norizon Task Manager: shows what the PC is busy with, and ends programs.
 use noice
 use programs
 use windows
@@ -51,15 +51,17 @@ fn main()
       refresh(app, r)
       read_whole(app, pc) else
         break
-  let window = noice.open_quick("Task Radar", 860, 620)
+  let window = noice.open_quick("Norizon Task Manager", 860, 620)
   noice.set_smallest(window, 520, 360)
   let ui = noice.Ui()
   app.light = noice.system_is_light()
   if app.light
     noice.set_theme(ui, noice.light_theme())
-  let kept = "Task Radar"
+  let kept = "Norizon Task Manager"
   if app.demo
-    kept = "Task Radar demo"
+    kept = "Norizon Task Manager demo"
+  else
+    take_over_old_files()
   let settings = noice.open_settings(window, kept)
   if not app.demo
     keep_choices(app, table, settings, false)
@@ -108,6 +110,24 @@ fn parts_of_page(news: News) -> [number]
   if news.found != ""
     return [-1.0, 96.0, -1.0, 0.0, -1.0]
   return [96.0, -1.0, 0.0, -1.0]
+
+# Until version 0.1.23 the app was called Task Radar, and kept its files under that name. The first start brings them along.
+fn take_over_old_files()
+  let old = environment("APPDATA") + "/Task Radar"
+  if platform() != "windows" or not exists(old)
+    return
+  let now = noice.app_folder("Norizon Task Manager") else
+    return
+  for name in ["settings.txt", "startup history.txt"]
+    if exists(f"{old}/{name}") and not exists(f"{now}/{name}")
+      noice.move_file(f"{old}/{name}", f"{now}/{name}") else
+        # Then it stays where it was.
+        continue
+  let left = list_folder(old) else
+    return
+  if length(left) == 0
+    noice.delete_all(old) else
+      return
 
 # How the person looks at the list, for the next time.
 fn keep_choices(app: App, table: noice.Table, settings: noice.Settings, write: bool)

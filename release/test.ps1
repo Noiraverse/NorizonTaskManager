@@ -1,4 +1,4 @@
-# Installs Task Radar as a person would, uses it, installs it again over the open window, and takes it away.
+# Installs Norizon Task Manager as a person would, uses it, installs it again over the open window, and takes it away.
 # It changes the PC it runs on, so it is meant for the computers of GitHub: release/test.ps1 -From FOLDER -Out FOLDER
 param([string]$From = "build", [string]$Out = "build")
 $ErrorActionPreference = "Stop"
@@ -6,12 +6,12 @@ $ErrorActionPreference = "Stop"
 $env:NOICE_QUIET = "1"
 
 $version = (Get-Content "$PSScriptRoot/../version.txt").Trim()
-$setup = (Resolve-Path "$From/TaskRadar-Setup.exe").Path
-$single = (Resolve-Path "$From/TaskRadar.exe").Path
-$folder = "$env:LOCALAPPDATA\Programs\Task Radar"
-$app = "$folder\TaskRadar.exe"
-$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Task Radar.lnk"
-$settings = "$env:APPDATA\Task Radar\settings.txt"
+$setup = (Resolve-Path "$From/NorizonTaskManager-Setup.exe").Path
+$single = (Resolve-Path "$From/NorizonTaskManager.exe").Path
+$folder = "$env:LOCALAPPDATA\Programs\Norizon Task Manager"
+$app = "$folder\NorizonTaskManager.exe"
+$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Norizon Task Manager.lnk"
+$settings = "$env:APPDATA\Norizon Task Manager\settings.txt"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F0B1D52-6C0E-4B7B-9C39-5A1D2E7F4C16}_is1"
 $silent = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
 
@@ -26,17 +26,17 @@ function Run([string]$file, [string[]]$words) {
   return $process.ExitCode
 }
 
-function Open-App {
-  $process = Start-Process $app -PassThru
+function Open-App([string]$file = $app, [string]$title = "Norizon Task Manager") {
+  $process = Start-Process $file -PassThru
   # Keeps its exit code readable after it has ended.
   $null = $process.Handle
   for ($i = 0; $i -lt 100; $i++) {
     $process.Refresh()
-    if ($process.HasExited) { throw "FAILED: Task Radar ended with $($process.ExitCode)" }
+    if ($process.HasExited) { throw "FAILED: $title ended with $($process.ExitCode)" }
     if ($process.MainWindowHandle -ne 0) { break }
     Start-Sleep -Milliseconds 100
   }
-  Check "the window is called $($process.MainWindowTitle)" ($process.MainWindowTitle -eq "Task Radar")
+  Check "the window is called $($process.MainWindowTitle)" ($process.MainWindowTitle -eq $title)
   return $process
 }
 
@@ -49,7 +49,7 @@ function Save-Screen([string]$name) {
 }
 
 $about = (Get-Item $single).VersionInfo
-Check "the single exe says it is $($about.ProductName) $($about.ProductVersion)" ($about.ProductName -eq "Task Radar" -and $about.ProductVersion -eq $version)
+Check "the single exe says it is $($about.ProductName) $($about.ProductVersion)" ($about.ProductName -eq "Norizon Task Manager" -and $about.ProductVersion -eq $version)
 
 # The single exe works from any folder. This also prints how much it needs.
 $said = "$Out/measure.txt"
@@ -58,6 +58,46 @@ $null = $process.Handle
 Check "the single exe closes after measuring" $process.WaitForExit(90000)
 Get-Content $said | Write-Host
 Check "the single exe measured itself" ($process.ExitCode -eq 0 -and (Get-Item $said).Length -gt 0)
+
+# An update from the last version that was called Task Radar, while that is open. Its settings and its history come along.
+$oldSetup = "$((Resolve-Path $Out).Path)\TaskRadar-Setup.exe"
+Invoke-WebRequest "https://github.com/Noiraverse/NorizonTaskManager/releases/download/v0.1.14/TaskRadar-Setup.exe" -OutFile $oldSetup
+Check "this is version 0.1.14" ((Get-FileHash $oldSetup).Hash -eq "9827d3e93b84b0dc70bd7a31c990f33f2b3c620635a5505f7be8cade9ace1208")
+$oldFolder = "$env:LOCALAPPDATA\Programs\Task Radar"
+$oldFiles = "$env:APPDATA\Task Radar"
+$oldShortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Task Radar.lnk"
+$desktop = [Environment]::GetFolderPath("Desktop")
+Check "Task Radar installs" ((Run $oldSetup ($silent + "/TASKS=desktopicon")) -eq 0)
+$process = Open-App "$oldFolder\TaskRadar.exe" "Task Radar"
+Start-Sleep -Seconds 2
+$null = $process.CloseMainWindow()
+Check "Task Radar closes" $process.WaitForExit(10000)
+$line = "2026-12-26 10:50`ton`tRun`tMade up`tMade up"
+$line | Set-Content "$oldFiles\startup history.txt"
+(Get-Content "$oldFiles\settings.txt") -replace "^sort = .*", "sort = 3" | Set-Content "$oldFiles\settings.txt"
+Check "it has a setting to bring along" ((Get-Content "$oldFiles\settings.txt") -contains "sort = 3")
+$process = Open-App "$oldFolder\TaskRadar.exe" "Task Radar"
+$log = "$((Resolve-Path $Out).Path)\rename.txt"
+$code = Run $setup ($silent + "/LOG=`"$log`"")
+if ($code -ne 0) { Get-Content $log | Write-Host }
+Check "the new version installs over Task Radar ($code)" ($code -eq 0)
+Check "and closes it first" $process.WaitForExit(5000)
+$moved = "$oldFolder\NorizonTaskManager.exe"
+Check "the program has only its new name" ((Test-Path $moved) -and -not (Test-Path "$oldFolder\TaskRadar.exe"))
+Check "and so has the Start menu" ((Test-Path $shortcut) -and -not (Test-Path $oldShortcut))
+Check "and the desktop" ((Test-Path "$desktop\Norizon Task Manager.lnk") -and -not (Test-Path "$desktop\Task Radar.lnk"))
+$listed = @(Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object { $_.DisplayName -match "Task Radar|Norizon Task Manager" })
+Check "Windows lists it once, as $($listed.DisplayName) $($listed.DisplayVersion)" ($listed.Count -eq 1 -and $listed[0].DisplayName -eq "Norizon Task Manager" -and $listed[0].DisplayVersion -eq $version)
+$process = Open-App $moved
+Start-Sleep -Seconds 2
+$null = $process.CloseMainWindow()
+Check "it closes well after the update" ($process.WaitForExit(10000) -and $process.ExitCode -eq 0)
+Check "it kept the settings of Task Radar" ((Get-Content $settings) -contains "sort = 3")
+Check "and its history" ((Get-Content "$(Split-Path $settings)\startup history.txt") -eq $line)
+Check "and nothing stays under the old name" (-not (Test-Path $oldFiles))
+$null = Run "$oldFolder\unins000.exe" $silent
+for ($i = 0; $i -lt 50 -and (Test-Path $oldFolder); $i++) { Start-Sleep -Milliseconds 200 }
+Check "it can be uninstalled after the update" (-not (Test-Path $oldFolder) -and -not (Test-Path $entry) -and -not (Test-Path $shortcut) -and -not (Test-Path (Split-Path $settings)))
 
 Check "the installer ends well" ((Run $setup $silent) -eq 0)
 Check "the program is there" (Test-Path $app)
@@ -88,7 +128,7 @@ Check "it closes" $process.WaitForExit(10000)
 Check "it closes well" ($process.ExitCode -eq 0)
 Check "it kept its settings" (Test-Path $settings)
 # As if somebody had switched a startup program.
-$history = "$env:APPDATA\Task Radar\startup history.txt"
+$history = "$env:APPDATA\Norizon Task Manager\startup history.txt"
 "" | Set-Content $history
 
 $null = Run $remover $silent

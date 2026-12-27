@@ -1,4 +1,4 @@
-# Compares how Task Radar reads and switches startup programs with what Windows itself does, on each Windows that GitHub has.
+# Compares how Norizon Task Manager reads and switches startup programs with what Windows itself does, on each Windows that GitHub has.
 name: Startup
 
 on:
@@ -36,7 +36,7 @@ jobs:
           cp -r build/noice/libraries libraries
           curl -fsSL -o build/noira.exe https://github.com/Noiraverse/Noira/releases/download/compiler-v0.3.0/noira.exe
           echo "7415b3b3fbc98e7d3ce251994153f5f8437fee42864f3115858a6ca04be58a47  build/noira.exe" | sha256sum -c -
-          build/noira.exe build main.na --window --out build/TaskRadar.exe
+          build/noira.exe build main.na --window --out build/NorizonTaskManager.exe
           build/noira.exe build release/started.na --out build/started.exe
       - run: release/startup.ps1
         shell: powershell

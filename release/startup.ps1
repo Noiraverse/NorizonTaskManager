@@ -1,7 +1,7 @@
-# Compares Task Radar with Windows. It makes startup entries of its own, switches them in the Task Manager of Windows and in Task
-# Radar, looks whether both write and show the same, and then lets Windows start what is on. For that it starts Explorer again, so
-# it is meant for the computers of GitHub: release/startup.ps1 -App TaskRadar.exe -Starter started.exe -Out FOLDER
-param([string]$App = "build/TaskRadar.exe", [string]$Starter = "build/started.exe", [string]$Out = "build/startup")
+# Compares Norizon Task Manager with Windows. It makes startup entries of its own, switches them in the Task Manager of Windows and in
+# Norizon Task Manager, looks whether both write and show the same, and then lets Windows start what is on. For that it starts Explorer
+# again, so it is meant for the computers of GitHub: release/startup.ps1 -App NorizonTaskManager.exe -Starter started.exe -Out FOLDER
+param([string]$App = "build/NorizonTaskManager.exe", [string]$Starter = "build/started.exe", [string]$Out = "build/startup")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 
@@ -128,15 +128,15 @@ function Switch-There([string]$name, [string]$button) {
   Start-Sleep -Milliseconds 1200
 }
 
-# What Task Radar does with these steps, as a person would do them. The window isn't seen.
-function Use-Radar([string]$name, [string[]]$steps) {
+# What Norizon Task Manager does with these steps, as a person would do them. The window isn't seen.
+function Use-App([string]$name, [string[]]$steps) {
   @("size 900 1000", "wait 300", "click Startup", "wait 300") + $steps + "wait 300", "save $Out\$name.png", "show" | Set-Content "$Out\$name.steps"
   $env:NOICE_SCRIPT = "$Out\$name.steps"
   $process = Start-Process $App -PassThru -RedirectStandardOutput "$Out\$name.said"
   $null = $process.Handle
   $good = $process.WaitForExit(60000)
   $env:NOICE_SCRIPT = ""
-  Check "Task Radar did its steps ($name)" ($good -and $process.ExitCode -eq 0)
+  Check "Norizon Task Manager did its steps ($name)" ($good -and $process.ExitCode -eq 0)
   Get-Content "$Out\$name.said" | Select-String "Radar|Undo|are on|switch" | ForEach-Object { Write-Host "  $_" }
 }
 # The log has the picture as text, because that is easier to get at than a file.
@@ -203,8 +203,8 @@ if ($manager) {
   Close-Manager
 }
 
-# The same in Task Radar: with the button, with Enter, and back with Undo.
-Use-Radar "first" 'click "RadarNone"', 'click button "Switch off"', "wait 200", 'click "Radar6"', "key Enter", "wait 200", 'click "Radar3"', 'click button "Switch on"', "wait 200", 'click "Radar7"', "key Enter", "wait 200", 'click "RadarFileB.cmd"', 'click button "Switch off"', "wait 200", 'click "Radar2"', 'click button "Switch off"', "wait 200", 'click "Undo #1"', "wait 200", 'click "Radar8"', "key Enter"
+# The same in Norizon Task Manager: with the button, with Enter, and back with Undo.
+Use-App "first" 'click "RadarNone"', 'click button "Switch off"', "wait 200", 'click "Radar6"', "key Enter", "wait 200", 'click "Radar3"', 'click button "Switch on"', "wait 200", 'click "Radar7"', "key Enter", "wait 200", 'click "RadarFileB.cmd"', 'click button "Switch off"', "wait 200", 'click "Radar2"', 'click button "Switch off"', "wait 200", 'click "Undo #1"', "wait 200", 'click "Radar8"', "key Enter"
 Show-Picture "first"
 Test-State "Run" "RadarNone" 3
 Test-State "Run" "Radar6" 7
@@ -214,7 +214,7 @@ Test-State "Run" "Radar2" 2
 Test-State "StartupFolder" "RadarFileB.cmd" 3
 Check "it left alone what it doesn't know" ((Get-State "Run" "Radar8") -eq $eight)
 Write-Host "Radar8: $eight, now $(Get-State "Run" "Radar8")"
-$history = "$env:APPDATA\Task Radar\startup history.txt"
+$history = "$env:APPDATA\Norizon Task Manager\startup history.txt"
 Get-Content $history | Write-Host
 Check "the history has 7 changes" (@(Get-Content $history).Count -eq 7)
 
@@ -222,7 +222,7 @@ if ($manager) {
   $null = Open-Manager
   foreach ($one in ("RadarNone", "Disabled"), ("Radar6", "Disabled"), ("Radar3", "Enabled"), ("Radar7", "Enabled"), ("Radar2", "Enabled"), ("RadarFileB", "Disabled")) {
     $shown = Get-Shown $one[0]
-    Check "the Task Manager shows $($one[0]) as $($one[1]) after Task Radar switched it ($shown)" ($shown -eq $one[1])
+    Check "the Task Manager shows $($one[0]) as $($one[1]) after Norizon Task Manager switched it ($shown)" ($shown -eq $one[1])
   }
   Close-Manager
 }
@@ -272,7 +272,7 @@ Check "the switches and Undo take clicks" ($process.ExitCode -eq 0)
 if ($process.ExitCode -ne 0) { Get-Content "$Out\demo.said" | Write-Host }
 Show-Picture "demo"
 # The page About: the version check in the made-up PC finds one, and the real one asks GitHub.
-"wait 300", "click About", "wait 200", "expect Look for a new version once a day", 'click button "Look for a new version"', "wait 200", "expect Task Radar 9.9.9 is out", "save $Out\about.png", 'click button "Later"', "wait 200", "missing 9.9.9" | Set-Content $env:NOICE_SCRIPT
+"wait 300", "click About", "wait 200", "expect Look for a new version once a day", 'click button "Look for a new version"', "wait 200", "expect Norizon Task Manager 9.9.9 is out", "save $Out\about.png", 'click button "Later"', "wait 200", "missing 9.9.9" | Set-Content $env:NOICE_SCRIPT
 $process = Start-Process $App -ArgumentList "--demo" -PassThru -Wait -RedirectStandardOutput "$Out\about.said"
 Check "the page About says when there is a new version" ($process.ExitCode -eq 0)
 if ($process.ExitCode -ne 0) { Get-Content "$Out\about.said" | Write-Host }
