@@ -60,6 +60,8 @@ Get-Content $said | Write-Host
 Check "the single exe measured itself" ($process.ExitCode -eq 0 -and (Get-Item $said).Length -gt 0)
 
 # An update from the last version that was called Task Radar, while that is open. Its settings and its history come along.
+# Measuring has just kept settings under the new name, and those would win.
+Remove-Item (Split-Path $settings) -Recurse
 $oldSetup = "$((Resolve-Path $Out).Path)\TaskRadar-Setup.exe"
 Invoke-WebRequest "https://github.com/Noiraverse/NorizonTaskManager/releases/download/v0.1.14/TaskRadar-Setup.exe" -OutFile $oldSetup
 Check "this is version 0.1.14" ((Get-FileHash $oldSetup).Hash -eq "9827d3e93b84b0dc70bd7a31c990f33f2b3c620635a5505f7be8cade9ace1208")
