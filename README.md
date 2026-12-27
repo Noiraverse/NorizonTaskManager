@@ -101,7 +101,7 @@ Task Radar keeps an eye on what your PC is busy with. Until version 0.0.22 it wa
 
 Task Radar is source-available: you can read the code, and use, change and share it for noncommercial purposes under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Commercial use needs a separate license from [Khoa](https://github.com/kynthesis). Versions up to 0.1.16 were published under the Apache License 2.0 and stay under it.
 
-Required Notice: Copyright 2026 Khoa D. Vo (https://github.com/Noiraverse/TaskRadar)
+Required Notice: Copyright 2026 Khoa D. Vo (NoirMoon) (https://github.com/Noiraverse/TaskRadar)
 
 You can contribute too. [Contributing](CONTRIBUTING.md) explains how, and which agreement comes with it.
 
