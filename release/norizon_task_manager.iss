@@ -12,9 +12,9 @@ AppName=Norizon Task Manager
 AppVersion={#Version}
 AppVerName=Norizon Task Manager {#Version}
 AppPublisher=Noiraverse
-AppPublisherURL=https://github.com/Noiraverse/NorizonTaskManager
-AppSupportURL=https://github.com/Noiraverse/NorizonTaskManager/issues
-AppUpdatesURL=https://github.com/Noiraverse/NorizonTaskManager/releases
+AppPublisherURL=https://github.com/kynthesis/NorizonTaskManager
+AppSupportURL=https://github.com/kynthesis/NorizonTaskManager/issues
+AppUpdatesURL=https://github.com/kynthesis/NorizonTaskManager/releases
 VersionInfoVersion={#Version}
 ; It installs for one person, so Windows doesn't ask for an administrator. With /ALLUSERS it does, and installs for everyone.
 PrivilegesRequired=lowest

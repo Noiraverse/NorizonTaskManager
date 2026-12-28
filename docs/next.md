@@ -1,6 +1,6 @@
 # Where it stopped, and what comes next
 
-Version 0.1.1 is the first beta. Since then, startup programs can be switched on and off. GitHub builds it and installs it on three kinds of Windows. "Run workflow" on the page of the [CI workflow](https://github.com/Noiraverse/NorizonTaskManager/actions/workflows/ci.yml) publishes the version in `version.txt`, with the text of that version in `release/notes`. The window uses Noice 0.1.0, which has no SDL and only opens windows on Windows for now.
+Version 0.1.1 is the first beta. Since then, startup programs can be switched on and off. GitHub builds it and installs it on three kinds of Windows. "Run workflow" on the page of the [CI workflow](https://github.com/kynthesis/NorizonTaskManager/actions/workflows/ci.yml) publishes the version in `version.txt`, with the text of that version in `release/notes`. The window uses Noice 0.1.0, which has no SDL and only opens windows on Windows for now.
 
 ## The terminal version against btop
 

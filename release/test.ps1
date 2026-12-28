@@ -63,7 +63,7 @@ Check "the single exe measured itself" ($process.ExitCode -eq 0 -and (Get-Item $
 # Measuring has just kept settings under the new name, and those would win.
 Remove-Item (Split-Path $settings) -Recurse
 $oldSetup = "$((Resolve-Path $Out).Path)\TaskRadar-Setup.exe"
-Invoke-WebRequest "https://github.com/Noiraverse/NorizonTaskManager/releases/download/v0.1.14/TaskRadar-Setup.exe" -OutFile $oldSetup
+Invoke-WebRequest "https://github.com/kynthesis/NorizonTaskManager/releases/download/v0.1.14/TaskRadar-Setup.exe" -OutFile $oldSetup
 Check "this is version 0.1.14" ((Get-FileHash $oldSetup).Hash -eq "9827d3e93b84b0dc70bd7a31c990f33f2b3c620635a5505f7be8cade9ace1208")
 $oldFolder = "$env:LOCALAPPDATA\Programs\Task Radar"
 $oldFiles = "$env:APPDATA\Task Radar"
