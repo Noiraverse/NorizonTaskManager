@@ -1,0 +1,94 @@
+# Which programs hold a file or a folder open. Windows' own file system answers that (FileProcessIdsUsingFileInformation), so it needs
+# no administrator and no list of all handles.
+use programs
+use registry
+use windows
+
+library "kernel32.dll"
+  fn open_path(path: bytes, rights: int32, share: int32, safety: int, how: int32, flags: int32, like: int) -> int = "CreateFileW"
+
+library "ntdll.dll"
+  fn ask_file(file: int, answer: bytes, into: bytes, size: int32, what: int32) -> int32 = "NtQueryInformationFile"
+
+const most_files = 20000
+
+# `waiting` are files and folders that it still has to ask about, `ids` the programs that it found, `files` the first file that each
+# of them holds, and `counts` how many. `asked` counts what it looked at, and `failed` what Windows didn't let it ask about.
+record Holders path="" waiting:[text] ids:[int] files:[text] counts:[int] asked=0 failed=0 said=""
+
+# The programs that hold this one file, or a list with -1 when Windows doesn't say.
+fn holders_of(path: text) -> [int]
+  # Only the right to ask about it, next to whatever others do with it, and also for a folder. A link is asked about itself, so
+  # nothing leads out of the folder.
+  let file = open_path(wide_letters(path), 128, 7, 0, 3, 35651584, 0)
+  if file == -1
+    return [-1]
+  let out: [int] = []
+  let answer = bytes(16)
+  let size = 1024
+  while size <= 1048576
+    let room = bytes(size)
+    let result = ask_file(file, answer, room, size, 47)
+    if result == 0
+      for i in 0..get_int32(room, 0)
+        # Asking opens the file too.
+        if int64_at(room, 8 + i * 8) != own_number()
+          push(out, int64_at(room, 8 + i * 8))
+      break
+    # The two ways to say that there is too little room.
+    if result != -1073741820 and result != -2147483643
+      out = [-1]
+      break
+    size *= 8
+  close_handle(file)
+  return out
+
+fn start_holders(h: Holders, path: text)
+  h.path = trim(replace(path, "\"", ""))
+  h.waiting = []
+  h.ids = []
+  h.files = []
+  h.counts = []
+  h.asked = 0
+  h.failed = 0
+  h.said = ""
+  if h.path == ""
+    return
+  if not exists(h.path)
+    h.said = "There is no such file or folder."
+    return
+  push(h.waiting, copy(h.path))
+
+# Goes on for so many millionths of a second, so that the window never stands still. True while there is more to do.
+fn go_on_with_holders(h: Holders, longest: int) -> bool
+  let began = clock()
+  while length(h.waiting) > 0 and clock() - began < longest
+    let path = pop(h.waiting)
+    h.asked += 1
+    for id in holders_of(path)
+      if id < 0
+        h.failed += 1
+        continue
+      let at = find(h.ids, id)
+      if at < 0
+        push(h.ids, id)
+        push(h.files, copy(path))
+        push(h.counts, 1)
+      else
+        h.counts[at] += 1
+    if not is_folder(path) or (path != h.path and leads_elsewhere(path))
+      continue
+    let names = list_folder(path) else
+      h.failed += 1
+      continue
+    for name in names
+      if h.asked + length(h.waiting) < most_files
+        push(h.waiting, path + "\\" + name)
+  return length(h.waiting) > 0
+
+# Whether a folder is only a link to another place.
+fn leads_elsewhere(path: text) -> bool
+  return bit_and(file_kind(wide_letters(path)), 1024) != 0
+
+library "kernel32.dll"
+  fn file_kind(path: bytes) -> int32 = "GetFileAttributesW"

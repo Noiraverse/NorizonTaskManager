@@ -23,6 +23,8 @@ const row_high = 22.0
 const icon_time = 5000
 # The window opens first, and the icons come this much later.
 const icon_delay = 100000
+# In a tree, each step to the right is four spaces, and only so many can be seen.
+const most_deep = 12
 
 # `size` is in dots of the screen. The first place has the icon for programs without one.
 record ProgramIcons since=0 sheet:noice.Painting size=0 count=0 places:{text: int}
@@ -36,6 +38,12 @@ fn room_for_icon(ui: noice.Ui) -> text
     out += " "
     wide += space
   return out
+
+# Which row is at this place. A tree has its own order, so the table gives none.
+fn row_shown(table: noice.Table, i: int) -> int
+  if i < length(table.order)
+    return table.order[i]
+  return i
 
 # Puts the icons over the rows of the table that was just drawn.
 fn draw_icons(window: noice.Window, ui: noice.Ui, icons: ProgramIcons, table: noice.Table, r: Reader, rows: [Row], demo: bool)
@@ -59,12 +67,14 @@ fn draw_icons(window: noice.Window, ui: noice.Ui, icons: ProgramIcons, table: no
   let left = 0
   let places: [int] = []
   let tops: [number] = []
+  let moved_by: [number] = []
+  let step = noice.text_width(ui, "    ", 1.0)
   let first = max(int(number(table.at) / row_high), 0)
-  for i in first..min(length(rows), length(table.order))
+  for i in first..length(rows)
     let top = table.rows_top + number(i) * row_high - number(table.at)
     if top >= table.rows_top + table.high
       break
-    let p = get(r.known, rows[table.order[i]].id, none)
+    let p = get(r.known, rows[row_shown(table, i)].id, none)
     if p
       if p.icon < 0
         if clock() - began < icon_time
@@ -74,6 +84,7 @@ fn draw_icons(window: noice.Window, ui: noice.Ui, icons: ProgramIcons, table: no
           left += 1
       push(places, max(p.icon, 0))
       push(tops, top + (row_high - shown) / 2.0)
+      push(moved_by, number(min(rows[row_shown(table, i)].deep, most_deep)) * step)
   if changed
     noice.update_painting(window, sheet)
   if left > 0
@@ -91,7 +102,7 @@ fn draw_icons(window: noice.Window, ui: noice.Ui, icons: ProgramIcons, table: no
     let v = number(place // across * size) / all
     let part = number(size) / all
     let y = floor(tops[i] * scale + 0.5) / scale
-    noice.picture_part(ui, sheet.picture, [u, v, u + part, v + part], x, y, number(size) / scale, number(size) / scale, 0.0, 16777215)
+    noice.picture_part(ui, sheet.picture, [u, v, u + part, v + part], x + floor(moved_by[i] * scale + 0.5) / scale, y, number(size) / scale, number(size) / scale, 0.0, 16777215)
   noice.end_clip(ui)
 
 fn start_icons(window: noice.Window, icons: ProgramIcons, r: Reader, size: int)

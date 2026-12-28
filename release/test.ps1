@@ -59,6 +59,35 @@ Check "the single exe closes after measuring" $process.WaitForExit(90000)
 Get-Content $said | Write-Host
 Check "the single exe measured itself" ($process.ExitCode -eq 0 -and (Get-Item $said).Length -gt 0)
 
+# It works through its new pages with the real programs of this PC, and keeps a history while it is open.
+$held = "$((Resolve-Path $Out).Path)\held.txt"
+"held" | Set-Content $held
+$lock = [System.IO.File]::Open($held, "Open", "Read", "None")
+$steps = "$((Resolve-Path $Out).Path)\steps.txt"
+@("wait 1500", "click Processes", "click As a tree", "wait 1200", "click Connections", "wait 500", "expect Waits for others",
+  "click Files", "click 200,157", "type $held", "click Look", "wait 1500", "expect Held by 1 program", "wait 68000",
+  "click History", "wait 2500", "save $((Resolve-Path $Out).Path)\history.png", "expect NorizonTaskManager.exe") | Set-Content $steps
+$env:NOICE_SCRIPT = $steps
+$process = Start-Process $single -PassThru -RedirectStandardOutput "$Out/steps-said.txt" -RedirectStandardError "$Out/steps-wrong.txt"
+$null = $process.Handle
+$ended = $process.WaitForExit(150000)
+$env:NOICE_SCRIPT = $null
+if (-not $ended -or $process.ExitCode -ne 0) { Get-Content "$Out/steps-said.txt", "$Out/steps-wrong.txt" | Select-Object -Last 60 | Write-Host }
+Check "it works through its pages" ($ended -and $process.ExitCode -eq 0)
+$days = @(Get-ChildItem "$(Split-Path $settings)\history\*.txt")
+Check "it wrote its history" ($days.Count -ge 1 -and $days[0].Length -gt 100)
+
+# What an AI assistant can ask it.
+$path = $held.Replace("\", "\\")
+$answers = @('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+  "{`"jsonrpc`":`"2.0`",`"id`":2,`"method`":`"tools/call`",`"params`":{`"name`":`"who_holds`",`"arguments`":{`"path`":`"$path`"}}}",
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"history","arguments":{}}}') | & $single --mcp | ForEach-Object { $_ | ConvertFrom-Json }
+$lock.Close()
+$answers | ForEach-Object { $_ | ConvertTo-Json -Depth 9 -Compress | Write-Host }
+Check "an assistant gets its answers" ($answers.Count -eq 3 -and $answers[0].result.serverInfo.version -eq $version)
+Check "and hears who holds a file" ($answers[1].result.content[0].text -match "\($PID\) holds 1")
+Check "and what was busy" ($answers[2].result.content[0].text -match "NorizonTaskManager.exe")
+
 # An update from the last version that was called Task Radar, while that is open. Its settings and its history come along.
 # Measuring has just kept settings under the new name, and those would win.
 Remove-Item (Split-Path $settings) -Recurse

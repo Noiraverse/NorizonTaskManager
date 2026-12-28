@@ -10,6 +10,7 @@ library "libc.so.6"
   fn read_link(path: text, into: bytes, room: int) -> int = "readlink"
   fn ticks_of(what: int32) -> int = "sysconf"
   fn send_signal(id: int32, signal: int32) -> int32 = "kill"
+  fn set_nice(which: int32, id: int32, much: int32) -> int32 = "setpriority"
 
 fn number_after(source: text, name: text) -> int
   for line in lines(source)
@@ -121,7 +122,11 @@ fn read_linux(r: Reader) or mistake
       moved = moved_in(io)
     if not before
       add_program(r, id, born, name_in(r.block, end), time, moved)
-    update_program(r, r.known[id], pages * page_size(), time, moved, threads)
+    let p = r.known[id]
+    update_program(r, p, pages * page_size(), time, moved, threads)
+    p.parent = r.letters[0]
+    # T is for one that was stopped.
+    p.paused = get_byte(r.block, end + 2) == 84
   end_round(r)
   let memory = try read_file("/proc/meminfo")
   r.memory_all = max(1, number_after(memory, "MemTotal:") * 1024)
@@ -219,3 +224,24 @@ fn linux_user(p: Program) -> text
     if length(parts) > 2 and parts[2] == text(id)
       return parts[0]
   return text(id)
+
+# Whether the number still belongs to this program.
+fn is_same_linux(p: Program) -> bool
+  let stat = read_file(f"/proc/{p.id}/stat") else ""
+  let parts = split(slice(stat, min(name_end(stat) + 1, length(stat)), length(stat)))
+  return length(parts) >= 22 and parts[19] == text(p.born)
+
+fn pause_linux(p: Program, on: bool) -> text
+  if p.id == 1
+    return f"Linux needs {p.name} and would stop without it."
+  let signal = 18
+  if on
+    signal = 19
+  if is_same_linux(p) and send_signal(p.id, signal) != 0
+    return f"Linux doesn't allow pausing {p.name}."
+  return ""
+
+fn change_linux_priority(p: Program, which: int) -> text
+  if is_same_linux(p) and set_nice(0, p.id, [19, 10, 0, -5, -10][which]) != 0
+    return f"Linux doesn't allow changing {p.name}."
+  return ""

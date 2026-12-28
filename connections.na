@@ -1,0 +1,158 @@
+# Which program uses which connection to the network. Windows gives a table for each kind.
+use programs
+use windows
+
+library "iphlpapi.dll"
+  fn tcp_table(into: bytes, size: bytes, sorted: int32, family: int32, class: int32, more: int32) -> int32 = "GetExtendedTcpTable"
+  fn udp_table(into: bytes, size: bytes, sorted: int32, family: int32, class: int32, more: int32) -> int32 = "GetExtendedUdpTable"
+
+# `kind` is TCP or UDP. `far` is empty when nobody is at the other end. `state` is what Windows says about it, in words.
+record Connection kind="" near="" port=0 far="" far_port=0 state="" id=0 name=""
+
+fn port_at(block: bytes, at: int) -> int
+  return get_byte(block, at) * 256 + get_byte(block, at + 1)
+
+fn address4(block: bytes, at: int) -> text
+  return f"{get_byte(block, at)}.{get_byte(block, at + 1)}.{get_byte(block, at + 2)}.{get_byte(block, at + 3)}"
+
+fn hex_text(value: int) -> text
+  let digits = "0123456789abcdef"
+  let out = ""
+  let rest = value
+  while rest > 0 or out == ""
+    out = slice(digits, rest % 16, rest % 16 + 1) + out
+    rest = rest // 16
+  return out
+
+# The longest row of zeros becomes two colons, as everyone writes these addresses.
+fn address6(block: bytes, at: int) -> text
+  let parts: [int] = []
+  for i in 0..8
+    push(parts, get_byte(block, at + i * 2) * 256 + get_byte(block, at + i * 2 + 1))
+  if parts[5] == 65535 and parts[0] + parts[1] + parts[2] + parts[3] + parts[4] == 0
+    return address4(block, at + 12)
+  let best = -1
+  let long = 1
+  let i = 0
+  while i < 8
+    let k = i
+    while k < 8 and parts[min(k, 7)] == 0
+      k += 1
+    if k - i > long
+      best = i
+      long = k - i
+    i = max(k, i + 1)
+  let out = ""
+  i = 0
+  while i < 8
+    if i == best
+      out += "::"
+      i += long
+      continue
+    if out != "" and not ends_with(out, ":")
+      out += ":"
+    out += hex_text(parts[i])
+    i += 1
+  return out
+
+fn state_text(state: int) -> text
+  if state < 1 or state > 12
+    return ""
+  return ["Closed", "Waits for others", "Connecting", "Connecting", "Connected", "Closing", "Closing", "Closing", "Closing", "Closing", "Closed a moment ago", "Closed"][state - 1]
+
+# Asks for one table, and makes more room when it doesn't fit. Empty when Windows doesn't give it.
+fn table_of(tcp: bool, family: int) -> bytes
+  let size = bytes(4)
+  let room = bytes(65536)
+  for i in 0..5
+    put_int32(size, 0, length(room))
+    let result = 0
+    if tcp
+      result = tcp_table(room, size, 0, family, 5, 0)
+    else
+      result = udp_table(room, size, 0, family, 1, 0)
+    if result == 0
+      return room
+    if result != 122
+      break
+    room = bytes(get_int32(size, 0) + 16384)
+  return bytes(4)
+
+fn tcp4_in(block: bytes, out: [Connection])
+  for i in 0..get_int32(block, 0)
+    let at = 4 + i * 24
+    let one = Connection(kind="TCP", near=address4(block, at + 4), port=port_at(block, at + 8), state=state_text(get_int32(block, at)), id=get_int32(block, at + 20))
+    if get_int32(block, at) != 2
+      one.far = address4(block, at + 12)
+      one.far_port = port_at(block, at + 16)
+    push(out, one)
+
+fn tcp6_in(block: bytes, out: [Connection])
+  for i in 0..get_int32(block, 0)
+    let at = 4 + i * 56
+    let one = Connection(kind="TCP", near=address6(block, at), port=port_at(block, at + 20), state=state_text(get_int32(block, at + 48)), id=get_int32(block, at + 52))
+    if get_int32(block, at + 48) != 2
+      one.far = address6(block, at + 24)
+      one.far_port = port_at(block, at + 44)
+    push(out, one)
+
+fn udp4_in(block: bytes, out: [Connection])
+  for i in 0..get_int32(block, 0)
+    let at = 4 + i * 12
+    push(out, Connection(kind="UDP", near=address4(block, at), port=port_at(block, at + 4), state="Open", id=get_int32(block, at + 8)))
+
+fn udp6_in(block: bytes, out: [Connection])
+  for i in 0..get_int32(block, 0)
+    let at = 4 + i * 28
+    push(out, Connection(kind="UDP", near=address6(block, at), port=port_at(block, at + 20), state="Open", id=get_int32(block, at + 24)))
+
+fn read_connections(r: Reader) -> [Connection]
+  let out: [Connection] = []
+  if platform() == "windows"
+    # 2 is for the old addresses, and 23 for the long ones.
+    tcp4_in(table_of(true, 2), out)
+    tcp6_in(table_of(true, 23), out)
+    udp4_in(table_of(false, 2), out)
+    udp6_in(table_of(false, 23), out)
+  for one in out
+    let p = get(r.known, one.id, none)
+    if p
+      one.name = p.name
+    else if one.id == 0
+      one.name = "No program any more"
+  return out
+
+fn made_up_connections(r: Reader) -> [Connection]
+  let out: [Connection] = []
+  let ports = [443, 443, 8080, 993, 443, 5353, 3000, 443, 22, 1900]
+  let names = ["browser.exe", "browser.exe", "editor.exe", "mail.exe", "chat.exe", "music.exe", "terminal.exe", "sync.exe", "terminal.exe", "video call.exe"]
+  for i, port in ports
+    let ids = programs_named(r, names[i])
+    if length(ids) == 0
+      continue
+    let one = Connection(kind="TCP", near="192.0.2.10", port=50100 + i * 7, far=f"198.51.100.{10 + i * 9}", far_port=port, state="Connected", id=ids[0], name=copy(names[i]))
+    if port == 8080 or port == 3000
+      one = Connection(kind="TCP", near="127.0.0.1", port=port, state="Waits for others", id=ids[0], name=copy(names[i]))
+    if port == 5353 or port == 1900
+      one = Connection(kind="UDP", near="0.0.0.0", port=port, state="Open", id=ids[0], name=copy(names[i]))
+    push(out, one)
+  return out
+
+# A number finds exactly that port or program, so that 80 doesn't find 8080. Everything else looks in the names, the addresses and
+# the states.
+fn is_connection_wanted(one: Connection, search: text) -> bool
+  let wanted = trim(lower(search))
+  if wanted == ""
+    # Windows keeps the closed ones for some minutes, and nobody misses them.
+    return one.id != 0 or one.state != "Closed a moment ago"
+  for part in split(replace(wanted, "|", ","), ",")
+    let all = length(split(part)) > 0
+    for word in split(part)
+      let n = int(word) else -1
+      if n >= 0
+        all = all and (one.port == n or one.far_port == n or one.id == n)
+      else
+        all = all and contains(lower(f"{one.name} {one.kind} {one.near} {one.far} {one.state}"), word)
+    if all
+      return true
+  return false

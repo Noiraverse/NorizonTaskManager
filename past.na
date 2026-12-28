@@ -1,0 +1,488 @@
+# What the PC was busy with before: a line for each minute in a file for each day, and the last hour in steps of five seconds. So a
+# person can look at any moment and see which programs were at work.
+use noice
+use programs
+use registry
+use switches
+use windows
+
+library "kernel32.dll"
+  fn write_into(file: int, what: bytes, size: int32, written: bytes, more: int) -> int32 = "WriteFile"
+  fn open_to_add(path: bytes, rights: int32, share: int32, safety: int, how: int32, flags: int32, like: int) -> int = "CreateFileW"
+
+const step_seconds = 5
+const line_seconds = 60
+const kept_days = 30
+# How many bars the chart has.
+const past_bars = 240
+
+# What one program did in some time. `load` is a share of the whole PC, `speed` in bytes a second.
+record Busy name="" load=0.0 memory=0 speed=0
+
+# `at` is when it began, in seconds since 1970, and `long` how many seconds it was. With `long` 0, nothing is known.
+record Frame at=0 long=0 load=0.0 memory=0 speed=0 busy:[Busy]
+
+# `live` is the last hour in short steps. `sum` is the minute that isn't written yet, and `step` the step that isn't over. `bars` is what
+# the chart shows, `range` which time, `end` where it ends, and `days` the files that it still has to read for that. `chosen` is a bar, or
+# -1. `on` is whether it writes anything down.
+record Past on=true folder="" live:[Frame] sum:Frame step:Frame bars:[Frame] range=0 what=0 end=0 days:[text] chosen=-1 said="" cells:[[text]] picked:[Busy] picked_for=-2 lead="" cleaned="" rounds=0
+
+fn seconds_now() -> int
+  return noice.moment_now() // 1000
+
+fn range_seconds(range: int) -> int
+  return [3600, 86400, 7 * 86400, 30 * 86400][range]
+
+# Adds what happened in `b` to `a`, each counted for as long as it was.
+fn add_frame(a: Frame, b: Frame)
+  if b.long <= 0
+    return
+  if a.long == 0
+    a.at = b.at
+  let all = number(a.long + b.long)
+  let old = number(a.long) / all
+  let new = number(b.long) / all
+  a.load = a.load * old + b.load * new
+  a.memory = mixed_int(a.memory, a.long, b.memory, b.long)
+  a.speed = mixed_int(a.speed, a.long, b.speed, b.long)
+  let places: {text: int} = {}
+  for i, one in a.busy
+    one.load *= old
+    one.memory = one.memory * a.long // (a.long + b.long)
+    one.speed = one.speed * a.long // (a.long + b.long)
+    places[one.name] = i
+  for one in b.busy
+    let at = get(places, one.name, -1)
+    if at < 0
+      at = length(a.busy)
+      places[one.name] = at
+      push(a.busy, Busy(name=copy(one.name)))
+    let mine = a.busy[at]
+    mine.load += one.load * new
+    mine.memory += one.memory * b.long // (a.long + b.long)
+    mine.speed += one.speed * b.long // (a.long + b.long)
+  a.long += b.long
+  a.at = min(a.at, b.at)
+
+fn mixed_int(a: int, a_long: int, b: int, b_long: int) -> int
+  return (a * a_long + b * b_long) // (a_long + b_long)
+
+# Only those that did the most of something, because a list of all programs for every minute would be a lot.
+fn busiest(all: [Busy]) -> [Busy]
+  let takes: {text: bool} = {}
+  for column in 0..3
+    let some: [Kid] = []
+    for i, one in all
+      let much = one.load
+      if column == 1
+        much = number(one.memory // 1024)
+      else if column == 2
+        much = number(one.speed)
+      if much > 0.0
+        push(some, Kid(id=i, much=much))
+    sort(some, by=much)
+    reverse(some)
+    for i in 0..min(length(some), [6, 4, 3][column])
+      takes[all[some[i].id].name] = true
+  let out: [Busy] = []
+  for one in all
+    if contains(takes, one.name)
+      push(out, copy(one))
+  return out
+
+fn frame_of(r: Reader, at: int, long: int) -> Frame
+  let out = Frame(at=at, long=long, load=r.load, memory=r.memory, speed=r.speed)
+  for row in rows_of(r, "", true)
+    push(out.busy, Busy(name=copy(row.name), load=row.load, memory=row.memory, speed=row.speed))
+  out.busy = busiest(out.busy)
+  return out
+
+# Once for each round of the list. It adds up whole steps and whole minutes, and gives a text when a minute is there to be written.
+fn remember_round(past: Past, r: Reader, now: int) -> text
+  if not gives_bar(r)
+    return ""
+  let long = clamp(r.passed // 1000000, 1, 10)
+  past.rounds += 1
+  let step = take past.step
+  if not step
+    step = Frame()
+  let one = frame_of(r, now - long, long)
+  add_frame(step, one)
+  if step.long < step_seconds
+    past.step = copy(step)
+    return ""
+  step.busy = busiest(step.busy)
+  push(past.live, copy(step))
+  while length(past.live) > 0 and past.live[0].at < now - 3700
+    remove(past.live, 0)
+  if length(past.bars) > 0
+    move_past(past, now)
+    add_to_bars(past, step)
+    past.picked_for = -2
+  let sum = take past.sum
+  if not sum
+    sum = Frame()
+  let out = ""
+  # After the PC slept, the time before that is a line of its own.
+  if sum.long > 0 and step.at - sum.at > line_seconds * 2
+    sum.busy = busiest(sum.busy)
+    out = line_of_frame(sum) + "\n"
+    sum = Frame()
+  add_frame(sum, step)
+  if sum.long >= line_seconds
+    sum.busy = busiest(sum.busy)
+    out += line_of_frame(sum) + "\n"
+    sum = Frame()
+  past.sum = copy(sum)
+  past.step = Frame()
+  return out
+
+fn tenth(x: number) -> int
+  return int(x * 10.0 + 0.5)
+
+# A line of a file: when, how long, the processor in tenths of a percent, the memory in KB, bytes a second, and then four parts for
+# each program. Tabs are between them.
+fn line_of_frame(f: Frame) -> text
+  let parts = [text(f.at), text(f.long), text(tenth(f.load)), text(f.memory // 1024), text(f.speed)]
+  for one in f.busy
+    push(parts, in_line(one.name), text(tenth(one.load)), text(one.memory // 1024), text(one.speed))
+  return join(parts, "\t")
+
+# Lines that it can't read have a `long` of 0. The last one is cut off when the PC lost its power.
+fn frame_in(line: text) -> Frame
+  let parts = split(line, "\t")
+  if length(parts) < 5 or (length(parts) - 5) % 4 != 0
+    return Frame()
+  let values: [int] = []
+  for i in 0..5
+    let n = int(parts[i]) else -1
+    if n < 0
+      return Frame()
+    push(values, n)
+  if values[1] > 600
+    return Frame()
+  let out = Frame(at=values[0], long=values[1], load=number(values[2]) / 10.0, memory=values[3] * 1024, speed=values[4])
+  for i in 0..(length(parts) - 5) // 4
+    let load = int(parts[6 + i * 4]) else 0
+    let memory = int(parts[7 + i * 4]) else 0
+    let speed = int(parts[8 + i * 4]) else 0
+    push(out.busy, Busy(name=from_line(parts[5 + i * 4]), load=number(load) / 10.0, memory=memory * 1024, speed=speed))
+  return out
+
+fn day_of_seconds(at: int) -> text
+  let m = noice.moment_of(at * 1000)
+  return f"{m.year}-{two_digits(m.month)}-{two_digits(m.day)}"
+
+fn add_to_file(path: text, what: text) -> bool
+  if platform() != "windows"
+    let before = ""
+    if exists(path)
+      before = read_file(path) else ""
+    write_file(path, before + what) else
+      return false
+    return true
+  # Only the right to add something at the end, so nothing that is there can get lost.
+  let file = open_to_add(wide_letters(path), 4, 3, 0, 4, 128, 0)
+  if file == -1
+    return false
+  let block = bytes(length(what))
+  for i in 0..length(what)
+    put_byte(block, i, what[i])
+  let good = write_into(file, block, length(what), bytes(4), 0) != 0
+  close_handle(file)
+  return good
+
+fn open_past(past: Past, folder: text)
+  past.folder = folder + "/history"
+  if not exists(past.folder)
+    create_folder(past.folder) else problem
+      past.said = f"The history can't be kept: {problem.message}"
+      past.folder = ""
+
+# Takes away the files of days that are too long ago. Only names that it gave itself count.
+fn clean_past(past: Past, all: bool)
+  if past.folder == ""
+    return
+  let oldest = day_of_seconds(seconds_now() - kept_days * 86400)
+  let names = list_folder(past.folder) else
+    return
+  for name in names
+    if is_day_file(name) and (all or is_before(name, oldest))
+      delete_file(past.folder + "/" + name) else
+        continue
+
+fn is_day_file(name: text) -> bool
+  if length(name) != 14 or not ends_with(name, ".txt")
+    return false
+  for i in 0..10
+    if i == 4 or i == 7
+      if name[i] != 45
+        return false
+    else if name[i] < 48 or name[i] > 57
+      return false
+  return true
+
+fn is_before(name: text, day: text) -> bool
+  for i in 0..10
+    if name[i] != day[i]
+      return name[i] < day[i]
+  return false
+
+# Once a round, after the list was read.
+fn follow_past(past: Past, r: Reader)
+  if not past.on
+    return
+  let now = seconds_now()
+  let what = remember_round(past, r, now)
+  if what == "" or past.folder == ""
+    return
+  let day = day_of_seconds(now)
+  if past.cleaned != day
+    past.cleaned = day
+    clean_past(past, false)
+  if not add_to_file(past.folder + "/" + day + ".txt", what)
+    past.said = "The history can't be written right now."
+
+# Begins to show a time. The files come one by one, so that the window doesn't stand still.
+fn show_past(past: Past, range: int, now: int)
+  past.range = range
+  let long = range_seconds(range)
+  let each = long // past_bars
+  # Bars begin at round times, so that they stay the same while time goes on.
+  past.end = (now // each + 1) * each
+  past.bars = []
+  for i in 0..past_bars
+    push(past.bars, Frame())
+  past.chosen = -1
+  past.picked_for = -2
+  past.days = []
+  if past.folder != ""
+    let at = past.end - long
+    while at <= now + 86400
+      let day = day_of_seconds(at)
+      if not contains(past.days, day)
+        push(past.days, day)
+      at += 43200
+  for one in past.live
+    add_to_bars(past, one)
+
+# Brings the bars to the time now, and keeps what is in them and the chosen one.
+fn move_past(past: Past, now: int)
+  let each = range_seconds(past.range) // past_bars
+  let count = (now // each + 1) - past.end // each
+  if count <= 0
+    return
+  if count >= past_bars or length(past.days) > 0
+    show_past(past, past.range, now)
+    return
+  for i in 0..count
+    remove(past.bars, 0)
+    push(past.bars, Frame())
+  past.end += count * each
+  past.chosen = max(past.chosen - count, -1)
+  past.picked_for = -2
+
+fn add_to_bars(past: Past, one: Frame)
+  let each = range_seconds(past.range) // past_bars
+  let start = past.end - range_seconds(past.range)
+  if one.at < start or one.at >= past.end
+    return
+  add_frame(past.bars[(one.at - start) // each], one)
+
+# Reads the next file, the newest first.
+fn read_next_day(past: Past)
+  if length(past.days) == 0
+    return
+  let path = past.folder + "/" + pop(past.days) + ".txt"
+  if not exists(path)
+    return
+  let what = read_file(path) else
+    past.said = "A part of the history can't be read."
+    return
+  # What is in `live` counts from there.
+  let until = past.end
+  if length(past.live) > 0
+    until = past.live[0].at
+  let start = past.end - range_seconds(past.range)
+  for line in lines(what)
+    # Most lines are older than a short time that somebody looks at, and only the first number says that.
+    let at = int(slice(line, 0, max(find(line, "\t"), 0))) else 0
+    if at < start or at >= until
+      continue
+    let one = frame_in(line)
+    if one.at + one.long <= until + step_seconds
+      add_to_bars(past, one)
+  past.picked_for = -2
+
+fn clock_text(at: int, day: bool) -> text
+  let m = noice.moment_of(at * 1000)
+  let time = f"{two_digits(m.hour)}:{two_digits(m.minute)}"
+  if day
+    return f"{m.year}-{two_digits(m.month)}-{two_digits(m.day)} {time}"
+  return time
+
+fn forget_past(past: Past)
+  clean_past(past, true)
+  past.live = []
+  past.sum = Frame()
+  past.step = Frame()
+  show_past(past, past.range, seconds_now())
+
+# A made-up month, for pictures.
+fn made_up_past(past: Past, r: Reader, now: int)
+  let long = range_seconds(past.range)
+  let each = long // past_bars
+  let names = ["browser.exe", "editor.exe", "backup.exe", "video call.exe", "music.exe", "desktop.exe", "game launcher.exe"]
+  for i, bar in past.bars
+    let t = number(i)
+    if i > 70 and i < 92
+      continue
+    let one = Frame(at=past.end - long + i * each, long=each, memory=9663676416 + int(sin(t * 0.05) * 1900000000.0))
+    for k, name in names
+      let load = max(0.0, 3.0 + 6.0 * sin(t * (0.04 + number(k) * 0.023) + number(k * k)))
+      if name == "backup.exe" and (i < 150 or i > 171)
+        load = 0.0
+      if name == "backup.exe" and load > 0.0
+        load = load * 4.0 + 22.0
+      let speed = int(load * 250000.0)
+      push(one.busy, Busy(name=copy(name), load=load, memory=(k + 2) * 130000000 + int(load * 9000000.0), speed=speed))
+      one.load += load
+      one.speed += speed
+    past.bars[i] = one
+
+# The busiest programs of the chosen bar, or of all of them.
+fn pick_past(past: Past)
+  if past.picked_for == past.chosen
+    return
+  past.picked_for = past.chosen
+  let sum = Frame()
+  for i, bar in past.bars
+    if past.chosen < 0 or past.chosen == i
+      add_frame(sum, bar)
+  past.picked = take sum.busy
+  past.cells = []
+  for one in past.picked
+    push(past.cells, [past.lead + one.name, noice.format_number(one.load, 1) + "%", noice.format_size(one.memory), past_speed(one.speed)])
+
+fn past_speed(speed: int) -> text
+  if speed == 0
+    return ""
+  return noice.format_size(speed) + "/s"
+
+fn value_in(past: Past, bar: Frame, memory_all: int) -> number
+  if past.what == 1
+    return 100.0 * number(bar.memory // 1048576) / number(max(1, memory_all // 1048576))
+  if past.what == 2
+    return number(bar.speed)
+  return bar.load
+
+fn new_busy_table() -> noice.Table
+  return noice.Table(parts=[0.0, 100.0, 110.0, 150.0], right=[1, 2, 3], sort=1, down=true, key=0)
+
+# The chart with a bar for each part of the time. A click chooses one, and once more lets it go.
+fn past_chart(ui: noice.Ui, past: Past, memory_all: int, colors: [int])
+  let place = noice.next_place(ui, 0.0, 170.0)
+  let left = place[0] + 12.0
+  let w = place[2] - 24.0
+  let top = place[1] + 34.0
+  let high = place[3] - 60.0
+  let step = w / number(past_bars)
+  noice.round_box(ui, place[0], place[1], place[2], place[3], 8.0, ui.panel)
+  let most = 100.0
+  if past.what == 2
+    most = 1048576.0
+    for bar in past.bars
+      most = max(most, number(bar.speed))
+  let under = -1
+  if noice.inside([left, place[1], w, place[3]], ui.mouse_x, ui.mouse_y) and ui.over < 0
+    under = clamp(int((ui.mouse_x - left) / step), 0, past_bars - 1)
+  if under >= 0 and ui.click
+    if past.chosen == under or past.bars[under].long == 0
+      past.chosen = -1
+    else
+      past.chosen = under
+  if length(past.bars) == past_bars and past.chosen >= 0
+    let way = 0
+    if ui.key == "Left"
+      way = -1
+    else if ui.key == "Right"
+      way = 1
+    let next = past.chosen + way
+    # Over the times when nothing was known.
+    while way != 0 and next >= 0 and next < past_bars and past.bars[clamp(next, 0, past_bars - 1)].long == 0
+      next += way
+    if way != 0 and next >= 0 and next < past_bars
+      past.chosen = next
+  for i, bar in past.bars
+    if i == past.chosen
+      noice.box(ui, left + number(i) * step, top - 4.0, max(step, 2.0), high + 4.0, noice.faded(ui.front, 0.18))
+    if bar.long == 0
+      continue
+    let tall = max(1.0, clamp(value_in(past, bar, memory_all) / most, 0.0, 1.0) * high)
+    let much = 0.75
+    if i == past.chosen or i == under
+      much = 1.0
+    noice.box(ui, left + number(i) * step, top + high - tall, max(1.0, step - 0.6), tall, noice.faded(colors[past.what], much))
+  let long = range_seconds(past.range)
+  let start = past.end - long
+  for i in 0..5
+    let said = clock_text(start + long * i // 4, false)
+    if past.range >= 2
+      said = slice(day_of_seconds(start + long * i // 4), 5, 10)
+    let wide = noice.text_width(ui, said, 1.0)
+    noice.draw_text(ui, said, clamp(left + w * number(i) / 4.0 - wide / 2.0, left, left + w - wide), top + high + 5.0, 1.0, ui.quiet)
+  let shown = past.chosen
+  if under >= 0
+    shown = under
+  let said = "Click a bar to see what was busy then"
+  if shown >= 0
+    let bar = past.bars[shown]
+    let each = long // past_bars
+    said = f"{clock_text(start + shown * each, past.range > 0)} to {clock_text(start + (shown + 1) * each, false)}:  "
+    if bar.long == 0
+      said += "nothing known, because the PC or Norizon Task Manager was off"
+    else
+      said += f"{noice.format_number(bar.load, 0)}% processor,  {noice.format_size(bar.memory)} memory,  {noice.format_size(bar.speed)}/s"
+  noice.draw_text(ui, said, left, place[1] + 9.0, 1.0, ui.front)
+
+fn past_page(ui: noice.Ui, past: Past, table: noice.Table, r: Reader, demo: bool, colors: [int])
+  if past.lead == ""
+    past.lead = " "
+  let now = seconds_now()
+  if length(past.bars) == 0
+    show_past(past, past.range, now)
+    if demo
+      made_up_past(past, r, now)
+      past.days = []
+  else if not demo
+    move_past(past, now)
+  if length(past.days) > 0
+    read_next_day(past)
+    ui.soon = 1
+  noice.start_column(ui, [-1.0, 170.0, 0.0])
+  noice.start_row(ui, [-1.0, 0.0, 150.0, 130.0])
+  let range = noice.tabs(ui, ["Hour", "Day", "Week", "30 days"], past.range)
+  noice.skip(ui)
+  let what = noice.dropdown(ui, ["Processor", "Memory", "Read and written"], past.what)
+  if what != past.what
+    past.what = what
+    table.sort = what + 1
+    table.down = true
+  let on = noice.check(ui, "Keep a history", past.on)
+  if on != past.on
+    past.on = on
+    past.sum = Frame()
+    past.step = Frame()
+  noice.end_row(ui)
+  if range != past.range
+    show_past(past, range, now)
+    if demo
+      made_up_past(past, r, now)
+      past.days = []
+    ui.soon = 1
+  past_chart(ui, past, r.memory_all, colors)
+  pick_past(past)
+  for i, row in past.cells
+    noice.color_cell(table, i, 0, ui.front)
+  noice.table(ui, table, ["Program", "Processor", "Memory", "Read and written"], past.cells)
+  noice.end_column(ui)

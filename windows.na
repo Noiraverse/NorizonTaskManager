@@ -5,6 +5,8 @@ use pc
 library "ntdll.dll"
   fn nt_query(what: int32, into: bytes, size: int32, needed: bytes) -> int32 = "NtQuerySystemInformation"
   fn ask_process(process: int, what: int32, into: bytes, size: int32, needed: bytes) -> int32 = "NtQueryInformationProcess"
+  fn stop_threads(process: int) -> int32 = "NtSuspendProcess"
+  fn go_on_threads(process: int) -> int32 = "NtResumeProcess"
   fn copy_from(to: bytes, from: int, size: int) -> int = "memmove"
   fn address_of(to: bytes, from: bytes, size: int) -> int = "memmove"
 
@@ -22,6 +24,10 @@ library "kernel32.dll"
   fn thread_cycles(thread: int, into: bytes) -> int32 = "QueryThreadCycleTime"
   fn last_error() -> int32 = "GetLastError"
   fn new_mutex(rights: int, mine: int32, name: bytes) -> int = "CreateMutexW"
+  fn own_number() -> int32 = "GetCurrentProcessId"
+  fn set_class(process: int, class: int32) -> int32 = "SetPriorityClass"
+  fn class_of(process: int) -> int32 = "GetPriorityClass"
+  fn set_power(process: int, what: int32, how: bytes, size: int32) -> int32 = "SetProcessInformation"
 
 library "advapi32.dll"
   fn open_token(process: int, rights: int32, into: bytes) -> int32 = "OpenProcessToken"
@@ -40,6 +46,13 @@ library "gdi32.dll"
 
 library "shell32.dll"
   fn shell_open(window: int, verb: int, what: bytes, more: int, folder: int, show: int32) -> int = "ShellExecuteW"
+
+library "user32.dll"
+  fn first_window(above: int) -> int = "GetTopWindow"
+  fn window_after(window: int, which: int32) -> int = "GetWindow"
+  fn is_seen(window: int) -> int32 = "IsWindowVisible"
+  fn is_hung(window: int) -> int32 = "IsHungAppWindow"
+  fn owner_of(window: int, process: bytes) -> int32 = "GetWindowThreadProcessId"
 
 # The installer and the uninstaller look for this name, in release/norizon_task_manager.iss, because Windows can't replace or delete
 # a program that is open. It is gone when the program ends. It is from the time when the app was called Task Radar, and stays, so
@@ -135,7 +148,11 @@ fn read_windows(r: Reader) or mistake
         let size = get_byte(r.block, at + 56) + get_byte(r.block, at + 57) * 256
         add_program(r, id, born, name_at(r.block, int64_at(r.block, at + 64) - r.base, size, r.letters), time, moved)
       let p = r.known[id]
-      update_program(r, p, int64_at(r.block, at + 8), time, moved, get_int32(r.block, at + 4))
+      let threads = get_int32(r.block, at + 4)
+      update_program(r, p, int64_at(r.block, at + 8), time, moved, threads)
+      p.parent = int64_at(r.block, at + 88)
+      p.basic = get_int32(r.block, at + 72)
+      p.paused = are_paused(r.block, at + 256, threads)
     let next = get_int32(r.block, at)
     if next == 0
       break
@@ -147,6 +164,32 @@ fn read_windows(r: Reader) or mistake
   if memory_status(status) != 0
     r.memory_all = int64_at(status, 8)
     r.memory = r.memory_all - int64_at(status, 16)
+
+# Whether every thread waits because somebody stopped it. The first one that doesn't says no, so this costs next to nothing.
+fn are_paused(block: bytes, from: int, threads: int) -> bool
+  for i in 0..threads
+    let at = from + i * 80
+    if at + 80 > length(block) or get_int32(block, at + 68) != 5 or get_int32(block, at + 72) != 5
+      return false
+  return threads > 0
+
+# Marks the programs with a window that doesn't answer, as Windows itself sees it.
+fn find_hung(r: Reader)
+  for id, p in r.known
+    p.hung = false
+  let place = bytes(4)
+  let window = first_window(0)
+  let count = 0
+  # The list can change while it goes through it, so there is an end.
+  while window != 0 and count < 5000
+    count += 1
+    if is_seen(window) != 0 and is_hung(window) != 0
+      owner_of(window, place)
+      let p = get(r.known, get_int32(place, 0), none)
+      if p
+        # What is paused can't answer, and says so already.
+        p.hung = not p.paused
+    window = window_after(window, 2)
 
 # Ends one program. Gives back why it couldn't, or "".
 fn end_windows(p: Program) -> text
@@ -369,3 +412,62 @@ fn open_same(p: Program) -> int
     return process
   close_handle(process)
   return 0
+
+# Opens the program with these rights and the one to ask about it. 0 when it isn't allowed, or when another program has its number now.
+fn open_to_change(p: Program, rights: int) -> int
+  let process = open_process(bit_or(rights, 4096), 0, p.id)
+  if process == 0
+    return 0
+  let born = bytes(8)
+  let more = bytes(8)
+  if process_times(process, born, more, more, more) != 0 and int64_at(born, 0) == p.born
+    return process
+  close_handle(process)
+  return 0
+
+# Stops all threads of a program, or lets them go on. Gives back why it couldn't, or "".
+fn pause_windows(p: Program, on: bool) -> text
+  if p.id == own_number()
+    return "Norizon Task Manager can't pause itself."
+  # The right to pause it.
+  let process = open_to_change(p, 2048)
+  if process == 0
+    return f"Windows doesn't allow pausing {p.name}. Norizon Task Manager would have to run as administrator."
+  let why = ""
+  let answer = bytes(4)
+  let result = 0
+  if on and (is_critical(process, answer) == 0 or get_int32(answer, 0) != 0)
+    why = f"Windows needs {p.name} and would stop without it."
+  else if on
+    result = stop_threads(process)
+  else
+    result = go_on_threads(process)
+  if result != 0
+    why = f"Windows couldn't change {p.name}."
+  close_handle(process)
+  return why
+
+# The numbers that Windows has for the priorities, from low to high. "Realtime" is left out, because such a program can take the
+# mouse and the keyboard from everyone else.
+fn class_number(which: int) -> int
+  return [64, 16384, 32, 32768, 128][which]
+
+# Gives a program a priority, from 0 to 4. `saves` also asks Windows to run it slowly and with little power, as the efficiency
+# mode of its Task Manager does.
+fn change_windows_priority(p: Program, which: int, saves: bool) -> text
+  let process = open_to_change(p, 512)
+  if process == 0
+    return f"Windows doesn't allow changing {p.name}. Norizon Task Manager would have to run as administrator."
+  let why = ""
+  if set_class(process, class_number(which)) == 0
+    why = f"Windows couldn't change {p.name}."
+  # The version of what follows, which part it's about, and whether it's on. Without that part, Windows decides by itself.
+  let how = bytes(12)
+  put_int32(how, 0, 1)
+  if saves
+    put_int32(how, 4, 1)
+    put_int32(how, 8, 1)
+  if set_power(process, 4, how, 12) == 0 and saves and why == ""
+    why = f"This Windows has no efficiency mode, so {p.name} only got the lowest priority."
+  close_handle(process)
+  return why

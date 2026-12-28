@@ -34,4 +34,5 @@ These are middle values of 8 starts, and of 2 runs for memory and processor. Wit
 | [btop4win](https://github.com/aristocratos/btop4win) | A whole PC on one screen in the terminal | A normal window, for people who don't use a terminal |
 | [WinRust](https://github.com/HuhDept/WinRust) | A small Task Manager in Rust, as part of a Windows shell | It works by itself and leaves the rest of Windows alone. Speed and memory have to be measured |
 | [NeoHtop](https://github.com/Abdenasser/neohtop) | Looks good, search with several words, runs on three systems | It draws its window with web technology (Tauri and Svelte), so memory is the thing to compare |
+| [Argus](https://github.com/Ray-lea/Argus) | A history to look back in, connections, who holds a file, rules, sensors, and access for AI assistants. Norizon Task Manager took the ideas for its history, connections, files and AI access from here, and none of its code, which is under the AGPL | One file of about 2 MB, and no service or driver |
 | [TaskExplorer](https://github.com/DavidXanatos/TaskExplorer) | Sockets, handles, and views that update live | A much smaller download and no driver |

@@ -1,15 +1,21 @@
 # What the app knows about the running programs, the same on every system. Asking the system is in windows.na and linux.na.
 
-# `time` and `moved` count from the start of the program, `load` and `speed` are those of the last round.
-record Program id=0 name="" born=0 memory=0 time=0 moved=0 threads=0 load=0.0 speed=0 round=0 icon=-1
+# `time` and `moved` count from the start of the program, `load` and `speed` are those of the last round. `parent` is the number of
+# the program that started it. `basic` is the priority that Windows gives to its threads. `paused` is whether all of them were
+# stopped, and `hung` whether one of its windows doesn't answer.
+record Program id=0 name="" born=0 memory=0 time=0 moved=0 threads=0 load=0.0 speed=0 round=0 icon=-1 parent=0 basic=8 paused=false hung=false
 
 # `at` is in microseconds. `unit` is how much of `time` a microsecond has: 10 when the system counts in steps of
 # 100 nanoseconds, and more when it counts the cycles of the processor. `block` is where Windows
 # writes its answer, and `base` the address of that.
 record Reader known:{int: Program} round=0 at=0 passed=0 cores=1 idle=0 total=0 load=0.0 memory=0 memory_all=1 speed=0 threads=0 block:bytes base=0 letters:[int] unit=10.0
 
-# Rows of the list. With `together`, all programs with the same name are one.
-record Row name="" load=0.0 memory=0 speed=0 count=0 id=0
+# Rows of the list. With `together`, all programs with the same name are one. `deep` is how far a row of the tree is to the right.
+# `paused` and `hung` count how many of them are.
+record Row name="" load=0.0 memory=0 speed=0 count=0 id=0 deep=0 paused=0 hung=0
+
+# One condition of a search: what it looks at, how it compares, and with what.
+record Wish field="" sign="" word="" much=0.0
 
 fn begin_round(r: Reader)
   let now = clock()
@@ -68,20 +74,72 @@ fn mend_short_round(r: Reader)
     sum += p.load
   r.load = min(sum, 100.0)
 
-# "chat, music" finds both.
-fn words_of(search: text) -> [text]
-  let out: [text] = []
-  for part in split(lower(search), ",")
-    if trim(part) != ""
-      push(out, trim(part))
+# "chat, music" finds both, and so does "chat | music". Words with a space between them have to fit together, and a word can say
+# where to look: "name:chat memory:>500". Each part of the answer is one of the choices, with all of its conditions.
+fn wishes_of(search: text) -> [[Wish]]
+  let out: [[Wish]] = []
+  for part in split(replace(lower(search), "|", ","), ",")
+    let all: [Wish] = []
+    for word in split(part)
+      push(all, wish_of(word))
+    if length(all) > 0
+      push(out, all)
   return out
 
-fn is_wanted(p: Program, wanted: [text]) -> bool
+fn wish_of(word: text) -> Wish
+  let at = find(word, ":")
+  if at <= 0
+    return Wish(word=word)
+  let field = slice(word, 0, at)
+  let rest = slice(word, at + 1, length(word))
+  if not contains(["name", "id", "parent", "processor", "memory", "is"], field) or rest == ""
+    return Wish(word=word)
+  if field != "processor" and field != "memory"
+    return Wish(field=field, sign="=", word=rest)
+  # Without a sign, it means at least so much.
+  let sign = ">"
+  if starts_with(rest, "<") or starts_with(rest, ">")
+    sign = slice(rest, 0, 1)
+    rest = slice(rest, 1, length(rest))
+  let times = 1.0
+  if ends_with(rest, "gb")
+    times = 1024.0
+  for unit in ["gb", "mb", "%"]
+    if ends_with(rest, unit)
+      rest = slice(rest, 0, length(rest) - length(unit))
+  let much = number(rest) else
+    # Not finished yet, such as "memory:>".
+    return Wish()
+  return Wish(field=field, sign=sign, much=much * times)
+
+fn is_met(p: Program, name: text, w: Wish) -> bool
+  if w.field == ""
+    return contains(name, w.word) or text(p.id) == w.word
+  if w.field == "name"
+    return contains(name, w.word)
+  if w.field == "id"
+    return text(p.id) == w.word
+  if w.field == "parent"
+    return text(p.parent) == w.word
+  if w.field == "is"
+    return p.paused and starts_with("paused", w.word) or p.hung and starts_with("hung", w.word)
+  let much = p.load
+  if w.field == "memory"
+    much = number(p.memory // 1048576)
+  if w.sign == "<"
+    return much < w.much
+  return much >= w.much
+
+fn is_wanted(p: Program, wanted: [[Wish]]) -> bool
   if length(wanted) == 0
     return true
   let name = lower(p.name)
-  for word in wanted
-    if contains(name, word) or text(p.id) == word
+  for all in wanted
+    let fits = true
+    for w in all
+      if fits and not is_met(p, name, w)
+        fits = false
+    if fits
       return true
   return false
 
@@ -98,7 +156,7 @@ fn time_text(seconds: int) -> text
 fn rows_of(r: Reader, search: text, together: bool) -> [Row]
   let out: [Row] = []
   let places: {text: int} = {}
-  let wanted = words_of(search)
+  let wanted = wishes_of(search)
   for id, p in r.known
     if not is_wanted(p, wanted)
       continue
@@ -114,6 +172,10 @@ fn rows_of(r: Reader, search: text, together: bool) -> [Row]
     row.memory += p.memory
     row.speed += p.speed
     row.count += 1
+    if p.paused
+      row.paused += 1
+    if p.hung
+      row.hung += 1
   return out
 
 # The numbers of all programs with this name, for ending them.
@@ -122,4 +184,109 @@ fn programs_named(r: Reader, name: text) -> [int]
   for id, p in r.known
     if p.name == name
       push(out, id)
+  return out
+
+# The program that started this one, or none when it has ended. Its number can belong to a newer program by then.
+fn parent_of(r: Reader, p: Program) -> Program?
+  let above = get(r.known, p.parent, none)
+  if above
+    if above.id != p.id and above.born <= p.born
+      return above
+  return none
+
+# What a column of the list sorts by.
+fn weight_of(p: Program, column: int) -> number
+  if column == 1
+    return p.load
+  if column == 2
+    return number(p.memory // 1024)
+  if column == 3
+    return number(p.speed)
+  return number(p.id)
+
+# The programs under those that started them. What was started by the same one is in the order of a column. While somebody
+# searches, a program that fits comes with those above it, so that its place can be seen.
+fn tree_of(r: Reader, search: text, column: int, down: bool) -> [Row]
+  let wanted = wishes_of(search)
+  let below: {int: [int]} = {}
+  let tops: [int] = []
+  let shown: {int: bool} = {}
+  for id, p in r.known
+    let above = parent_of(r, p)
+    if above
+      if not contains(below, above.id)
+        below[above.id] = []
+      push(below[above.id], id)
+    else
+      push(tops, id)
+    if length(wanted) > 0 and is_wanted(p, wanted)
+      let one = id
+      # Windows gives the time of a start in steps, so two programs could each seem to have started the other.
+      while not contains(shown, one)
+        shown[one] = true
+        let up = parent_of(r, r.known[one])
+        if up
+          one = up.id
+  let out: [Row] = []
+  let seen: {int: bool} = {}
+  let ids: [int] = []
+  let deeps: [int] = []
+  put_children(r, tops, 0, column, down, ids, deeps)
+  walk_tree(r, below, shown, length(wanted) > 0, column, down, ids, deeps, seen, out)
+  # Those in a ring have no top, and must not be missing.
+  for id, p in r.known
+    if not contains(seen, id)
+      push(ids, id)
+      push(deeps, 0)
+      walk_tree(r, below, shown, length(wanted) > 0, column, down, ids, deeps, seen, out)
+  return out
+
+fn walk_tree(r: Reader, below: {int: [int]}, shown: {int: bool}, some: bool, column: int, down: bool, ids: [int], deeps: [int], seen: {int: bool}, out: [Row])
+  while length(ids) > 0
+    let id = pop(ids)
+    let deep = pop(deeps)
+    if contains(seen, id)
+      continue
+    seen[id] = true
+    if contains(below, id)
+      put_children(r, below[id], deep + 1, column, down, ids, deeps)
+    if some and not contains(shown, id)
+      continue
+    let p = r.known[id]
+    let row = Row(name=p.name, id=id, load=p.load, memory=p.memory, speed=p.speed, count=1, deep=deep)
+    if p.paused
+      row.paused = 1
+    if p.hung
+      row.hung = 1
+    push(out, row)
+
+# In the other way around, because the last one is taken first.
+fn put_children(r: Reader, children: [int], deep: int, column: int, down: bool, ids: [int], deeps: [int])
+  let kids: [Kid] = []
+  for id in children
+    let p = r.known[id]
+    push(kids, Kid(id=id, name=lower(p.name), much=weight_of(p, column)))
+  if column == 0
+    sort(kids, by=name)
+  else
+    sort(kids, by=much)
+  if not down
+    reverse(kids)
+  for kid in kids
+    push(ids, kid.id)
+    push(deeps, deep)
+
+record Kid id=0 name="" much=0.0
+
+# This program and everything it started, and what those started, with the first one at the start.
+fn family_of(r: Reader, id: int) -> [int]
+  let out = [id]
+  let i = 0
+  while i < length(out)
+    for other, p in r.known
+      let above = parent_of(r, p)
+      if above
+        if above.id == out[i] and not contains(out, other)
+          push(out, other)
+    i += 1
   return out

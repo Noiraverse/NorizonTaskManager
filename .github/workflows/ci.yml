@@ -38,11 +38,11 @@ jobs:
           repository: kynthesis/Noice
           ref: 0ec3298f901a6f9c5efc2d443d37a046b4e39cf5c066cee96d32344d55cc8bb4
           path: build/noice
-      - name: Get Noira 0.3.0
+      - name: Get Noira 0.3.59
         run: |
           cp -r build/noice/libraries libraries
-          curl -fsSL -o build/noira.exe https://github.com/kynthesis/Noira/releases/download/compiler-v0.3.0/noira.exe
-          echo "7415b3b3fbc98e7d3ce251994153f5f8437fee42864f3115858a6ca04be58a47  build/noira.exe" | sha256sum -c -
+          curl -fsSL -o build/noira.exe https://github.com/kynthesis/Noira/releases/download/compiler-v0.3.59/noira.exe
+          echo "c10fc4b219317530760e13d690c1f08b929f38f2d980ce398274ca44cbc1ed13  build/noira.exe" | sha256sum -c -
       - name: The tag is the version
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(tr -d '\r\n' < version.txt)"
@@ -86,6 +86,8 @@ jobs:
           path: |
             build/window.png
             build/measure.txt
+            build/history.png
+            build/steps-said.txt
 
   publish:
     name: publish

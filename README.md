@@ -35,6 +35,55 @@ The files aren't signed yet, so Windows will probably say "Windows protected you
 - Draws the last minute of processor, memory, and reading and writing
 - Lists the programs that start with Windows, and switches yours off and on. A history keeps each change, with an Undo beside it. [More about it](#startup-programs)
 - Has a page with charts for each core, the network and the graphics card
+- Keeps a history of the last 30 days, so you can see what was busy at any moment. [More about it](#history)
+- Shows processes as a tree, and can end a program together with everything it started
+- Shows which program uses which port or connection
+- Finds the programs that hold a file or folder open. Drop it anywhere on the window
+- Pauses a program and lets it go on, and changes its priority or puts it into efficiency mode
+- Marks programs that are paused or don't answer
+- Holds the list still while you hold Ctrl
+- Lets an AI assistant on your PC read all of this, if you set it up. [More about it](#for-ai-assistants)
+
+### Search
+
+Words with a space between them have to fit together, and a comma or `|` means "or". You can also say where to look:
+
+| Search | Finds |
+|---|---|
+| `name:chat` | Programs with "chat" in their name |
+| `id:812`, `parent:812` | Process 812, or what it started |
+| `memory:>500`, `memory:<2gb` | Programs with more than 500 MB, or less than 2 GB |
+| `processor:>5` | Programs that use more than 5% |
+| `is:paused`, `is:hung` | Programs that are paused, or don't answer |
+
+### History
+
+![The history of a day as a chart, with one moment chosen and the programs that were busy then](assets/pictures/history.png)
+
+Click a bar to see which programs were busy then. The arrow keys go to the one before or after it.
+
+It only knows the times when Norizon Task Manager was open. The files are in `%APPDATA%\Norizon Task Manager\history`, one for each day, and go away after 30 days. They hold the names of the busiest programs of each minute and stay on your PC. You can switch the history off or delete it on its page, and uninstalling deletes it too.
+
+### Tree
+
+![Processes under the programs that started them](assets/pictures/tree.png)
+
+### For AI assistants
+
+An assistant that speaks the Model Context Protocol can ask what the PC is busy with, what was busy last night, who uses port 8080 or who holds a file. Add this to its settings, with the path where your copy is:
+
+```json
+{
+  "mcpServers": {
+    "norizon-task-manager": {
+      "command": "C:\\Path\\To\\NorizonTaskManager.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+It can only read, so it can't end or change anything. It never hands out command lines or account names, because passwords can stand there. Names of programs, paths and internet addresses do go to the assistant, and so to the company behind it.
 
 ### Startup programs
 
@@ -56,7 +105,7 @@ There is also a small version for the terminal, with the list, sorting, search, 
 
 ## Build it
 
-You need Noira 0.3.0 or later, and Noice 0.1.0 for the window.
+You need Noira 0.3.59 or later, and Noice 0.1.0 for the window.
 
 1. Copy Noice's `libraries` folder into this one.
 2. `noira build main.na --window --out NorizonTaskManager.exe`
@@ -85,7 +134,10 @@ The terminal version doesn't need Noice: `noira build terminal.na --out norizon-
 | `pc.na`, `charts.na` | Each core, the network and the graphics card, and their charts |
 | `terminal.na` | Norizon Task Manager in a terminal. `terminal_linux.na` and `terminal_windows.na` read its keys, and `words.na` has its texts |
 | `startup.na`, `switches.na` | The programs that start with Windows, their switches and the history. `registry.na` reads and writes the registry |
-| `acts.na` | Ending a program, and asking about it |
+| `acts.na` | Ending, pausing and changing a program, and asking about it |
+| `past.na` | The history: its files and its page |
+| `connections.na`, `holders.na` | Who uses a connection, and who holds a file |
+| `assist.na` | Answers for AI assistants |
 | `demo.na` | The made-up programs |
 | `measure.na` | Counts the app's own processor time |
 | [release/](release) | The icon, the version and the installer, and tests that install it and compare its startup switches with Windows |

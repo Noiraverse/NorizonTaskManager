@@ -8,6 +8,11 @@ use news
 use registry
 use switches
 use windows
+use connections
+use holders
+use assist
+use noice
+use past
 
 fn made() -> Reader
   let r = Reader(cores=4)
@@ -260,3 +265,283 @@ fn test_newest()
   expect(try newest_in(body) == "0.1.14")
   let none_there = newest_in("{\"message\": \"API rate limit exceeded\"}") else "a mistake"
   expect(none_there == "a mistake")
+
+fn family() -> Reader
+  let r = made()
+  add_program(r, 20, 5, "kitten.exe", 0, 0)
+  add_program(r, 24, 6, "toy.exe", 0, 0)
+  add_program(r, 28, 3, "late.exe", 0, 0)
+  r.known[8].born = 4
+  r.known[20].parent = 8
+  r.known[24].parent = 20
+  # Number 8 went to a newer program, so this one has nobody above it.
+  r.known[28].parent = 8
+  return r
+
+fn test_tree()
+  let rows = tree_of(family(), "", 4, false)
+  expect(length(rows) == 6)
+  expect(rows[0].id == 8 and rows[1].id == 20 and rows[2].id == 24 and rows[3].id == 12)
+  expect(rows[1].deep == 1 and rows[2].deep == 2 and rows[3].deep == 0)
+  let found = tree_of(family(), "toy", 4, false)
+  expect(length(found) == 3 and found[2].id == 24)
+  let most = tree_of(family(), "", 1, true)
+  expect(most[0].id == 8)
+
+# Two programs that seem to have started each other must not hang the app.
+fn test_tree_in_a_ring()
+  let r = made()
+  r.known[8].parent = 12
+  r.known[12].parent = 8
+  expect(length(tree_of(r, "", 4, false)) == 3)
+  expect(length(tree_of(r, "cat", 4, false)) == 2)
+  expect(length(family_of(r, 8)) == 2)
+
+fn test_family()
+  expect(family_of(family(), 8) == [8, 20, 24])
+  expect(family_of(family(), 24) == [24])
+
+fn test_search_fields()
+  let r = family()
+  r.known[16].paused = true
+  r.known[8].memory = 700 * 1048576
+  expect(length(rows_of(r, "name:cat id:8", false)) == 1)
+  expect(length(rows_of(r, "parent:8", false)) == 2)
+  expect(length(rows_of(r, "memory:>500", false)) == 1)
+  expect(length(rows_of(r, "memory:>1gb", false)) == 0)
+  expect(length(rows_of(r, "processor:10 | is:paused", false)) == 3)
+  expect(length(rows_of(r, "cat processor:<20", false)) == 1)
+  # Half a condition doesn't hide everything while somebody types.
+  expect(length(rows_of(r, "memory:>", false)) == 6)
+  expect(length(rows_of(r, "memory:", false)) == 0)
+
+fn test_connection_addresses()
+  let block = bytes(16)
+  expect(address6(block, 0) == "::")
+  put_byte(block, 15, 1)
+  expect(address6(block, 0) == "::1")
+  put_byte(block, 0, 32)
+  put_byte(block, 1, 1)
+  put_byte(block, 2, 13)
+  put_byte(block, 3, 184)
+  expect(address6(block, 0) == "2001:db8::1")
+  # One zero alone stays, and an old address in a new one is written as the old one.
+  let old = bytes(16)
+  put_byte(old, 10, 255)
+  put_byte(old, 11, 255)
+  put_byte(old, 12, 127)
+  put_byte(old, 15, 1)
+  expect(address6(old, 0) == "127.0.0.1")
+  put_byte(old, 1, 1)
+  put_byte(old, 5, 1)
+  expect(address6(old, 0) == "1:0:1::ffff:7f00:1")
+  expect(hex_text(0) == "0" and hex_text(65535) == "ffff")
+
+fn test_connection_table()
+  let block = bytes(28)
+  put_int32(block, 0, 1)
+  put_int32(block, 4, 2)
+  put_byte(block, 8, 127)
+  put_byte(block, 11, 1)
+  put_byte(block, 12, 31)
+  put_byte(block, 13, 144)
+  put_int32(block, 24, 77)
+  let out: [Connection] = []
+  tcp4_in(block, out)
+  expect(length(out) == 1 and out[0].near == "127.0.0.1" and out[0].port == 8080 and out[0].id == 77)
+  expect(out[0].far == "" and out[0].state == "Waits for others")
+  expect(is_connection_wanted(out[0], "8080") and not is_connection_wanted(out[0], "80"))
+  expect(is_connection_wanted(out[0], "80 | tcp 77") and not is_connection_wanted(out[0], "udp"))
+
+fn test_frames()
+  let a = Frame(at=100, long=5, load=10.0, memory=4096, speed=100, busy=[Busy(name="a", load=10.0, memory=4096, speed=100)])
+  let b = Frame(at=105, long=15, load=2.0, memory=8192, speed=20, busy=[Busy(name="b", load=2.0, memory=8192, speed=20)])
+  add_frame(a, b)
+  expect(a.at == 100 and a.long == 20 and a.load == 4.0 and a.memory == 7168 and a.speed == 40)
+  expect(length(a.busy) == 2 and a.busy[0].load == 2.5 and a.busy[1].load == 1.5)
+  let again = frame_in(line_of_frame(a))
+  expect(again.at == 100 and again.long == 20 and again.load == 4.0 and again.memory == 7168)
+  expect(again.busy[0].name == "a" and again.busy[0].load == 2.5 and again.busy[1].speed == 15)
+  let odd = Frame(at=1, long=5, busy=[Busy(name="tab\there")])
+  let odd_again = frame_in(line_of_frame(odd))
+  expect(odd_again.busy[0].name == "tab\there")
+  # Cut off, or not a line of it at all.
+  expect(frame_in("100\t20\t40\t7\t40\ta\t25").long == 0)
+  expect(frame_in("").long == 0 and frame_in("x\t1\t1\t1\t1").long == 0)
+
+fn test_minutes()
+  let past = Past()
+  let r = made()
+  let out = ""
+  for i in 0..125
+    r.round = 5
+    r.passed = 1000000
+    r.load = 50.0
+    out += remember_round(past, r, 1000 + i)
+  expect(length(lines(out)) == 2)
+  expect(length(past.live) == 25)
+  let first = frame_in(lines(out)[0])
+  expect(first.at == 999 and first.long == 60 and first.load == 50.0)
+  expect(first.busy[0].name == "cat.exe" and first.busy[0].load == 37.5)
+  # The PC slept, so the rest of a minute doesn't mix with what comes after.
+  for i in 0..60
+    out += remember_round(past, r, 9000 + i)
+  expect(length(lines(out)) == 4)
+
+fn test_bars()
+  let past = Past()
+  push(past.live, Frame(at=100000, long=5, load=30.0, busy=[Busy(name="a", load=30.0)]))
+  push(past.live, Frame(at=100005, long=5, load=50.0, busy=[Busy(name="a", load=50.0)]))
+  show_past(past, 0, 100010)
+  expect(length(past.bars) == 240 and past.end > 100010 and past.end % 15 == 0)
+  let sum = 0
+  for bar in past.bars
+    sum += bar.long
+  expect(sum == 10)
+  pick_past(past)
+  expect(length(past.picked) == 1 and past.picked[0].load == 40.0)
+
+fn test_day_files()
+  expect(is_day_file("2026-12-28.txt") and not is_day_file("settings12.txt") and not is_day_file("2026-12-28.tx"))
+  expect(is_before("2026-11-30.txt", "2026-12-01") and not is_before("2026-12-01.txt", "2026-12-01"))
+
+fn test_history_on_disk()
+  let folder = "build/past test"
+  if not exists("build")
+    try create_folder("build")
+  if not exists(folder)
+    try create_folder(folder)
+  let past = Past()
+  open_past(past, folder)
+  let now = seconds_now()
+  let began = now - 62
+  let day = f"{past.folder}/{day_of_seconds(began)}.txt"
+  expect(add_to_file(day, line_of_frame(Frame(at=began, long=60, load=20.0, busy=[Busy(name="Trà", load=20.0)])) + "\n"))
+  expect(add_to_file(day, "broken\n"))
+  try write_file(past.folder + "/2020-01-01.txt", "old")
+  try write_file(past.folder + "/mine.txt", "stays")
+  show_past(past, 1, now)
+  while length(past.days) > 0
+    read_next_day(past)
+  pick_past(past)
+  expect(length(past.picked) == 1 and past.picked[0].name == "Trà")
+  clean_past(past, false)
+  expect(not exists(past.folder + "/2020-01-01.txt") and exists(day))
+  clean_past(past, true)
+  expect(not exists(day) and exists(past.folder + "/mine.txt"))
+  try delete_file(past.folder + "/mine.txt")
+
+# These ask the real Windows about this very program.
+fn test_own_program()
+  if platform() != "windows"
+    return
+  let r = Reader()
+  try read_windows(r)
+  let me = r.known[own_number()]
+  expect(not me.paused and me.basic > 0 and me.parent > 0)
+  expect(pause_windows(me, true) != "")
+  expect(change_windows_priority(me, 1, false) == "")
+  try read_windows(r)
+  let again = r.known[own_number()]
+  expect(again.basic == 6)
+  expect(change_windows_priority(again, 2, false) == "")
+  read_connections(r)
+  find_hung(r)
+  expect(not again.hung)
+
+fn test_assistant()
+  let r = Reader()
+  let hello = answer_line(r, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")
+  expect(starts_with(hello, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":"))
+  try noice.read_json(hello)
+  expect(answer_line(r, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == "")
+  let tools = try noice.read_json(answer_line(r, "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"tools/list\"}"))
+  expect(noice.json_text(tools, noice.json_at(tools, 0, "id")) == "a\"b")
+  expect(length(noice.json_all(tools, noice.json_at(tools, noice.json_at(tools, 0, "result"), "tools"))) == 5)
+  expect(contains(answer_line(r, "{\"id\":2,\"method\":\"end\"}"), "-32601") and contains(answer_line(r, "nonsense"), "-32700"))
+  expect(contains(answer_line(r, "{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"end\"}}"), "\"isError\":true"))
+
+fn test_assistant_reads_the_pc()
+  let r = Reader()
+  let said = answer_line(r, "{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"programs\",\"arguments\":{\"count\":3,\"each_process\":true,\"sort\":\"memory\"}}}")
+  let data = try noice.read_json(said)
+  let words = noice.json_text(data, noice.json_at(data, noice.json_all(data, noice.json_at(data, noice.json_at(data, 0, "result"), "content"))[0], "text"))
+  expect(starts_with(words, "Processor ") and length(lines(words)) >= 5)
+
+fn test_assistant_history()
+  let folder = "build/asked"
+  for one in ["build", folder]
+    if not exists(one)
+      try create_folder(one)
+  let at = 1798000000
+  let day = f"{folder}/{day_of_seconds(at)}.txt"
+  try write_file(day, line_of_frame(Frame(at=at, long=60, load=30.0, busy=[Busy(name="cat", load=30.0)])) + "\n" + line_of_frame(Frame(at=at + 60, long=60, load=50.0, busy=[Busy(name="dog", load=50.0)])) + "\n")
+  let said = try history_said(folder, "", "", at + 120)
+  expect(contains(said, "dog 25.0%") and contains(said, "cat\t15.0%"))
+  let nothing = try history_said(folder, "2026-01-01 10:00", "2026-01-01 11:00", at)
+  expect(starts_with(nothing, "Nothing is known"))
+  let wrong = history_said(folder, "yesterday", "", at) else "a mistake"
+  expect(wrong == "a mistake")
+  try delete_file(day)
+
+fn test_bars_move()
+  let past = Past()
+  push(past.live, Frame(at=100000, long=5, load=30.0))
+  show_past(past, 0, 100010)
+  let place = 0
+  for i, bar in past.bars
+    if bar.long > 0
+      place = i
+  past.chosen = place
+  let end = past.end
+  move_past(past, end + 20)
+  expect(past.end == end + 30 and length(past.bars) == 240)
+  expect(past.chosen == place - 2 and past.bars[place - 2].load == 30.0)
+  move_past(past, end + 20)
+  expect(past.end == end + 30)
+
+fn child_of(r: Reader, name: text) -> int
+  for id, p in r.known
+    if lower(p.name) == name
+      return id
+  return 0
+
+# Starts another program on the real Windows, looks at it from all sides, pauses it, lets it go on and ends it.
+fn test_other_program()
+  if platform() != "windows" or environment("GITHUB_ACTIONS") == ""
+    return
+  let file = "norizon-test-ping.exe"
+  if not exists(file)
+    let windows = environment("SystemRoot")
+    try run("cmd", ["/c", "copy", windows + "\\System32\\ping.exe", file])
+  try run("cmd", ["/c", "start", "/b", file, "-n", "60", "127.0.0.1", ">nul"])
+  sleep(1500000)
+  let r = Reader()
+  try read_windows(r)
+  let id = child_of(r, file)
+  expect(id > 0)
+  let holders = holders_of(file)
+  expect(contains(holders, id))
+  let h = Holders()
+  start_holders(h, file)
+  expect(not go_on_with_holders(h, 5000000) and contains(h.ids, id) and h.failed == 0)
+  expect(pause_windows(r.known[id], true) == "")
+  try read_windows(r)
+  expect(r.known[id].paused)
+  expect(pause_windows(r.known[id], false) == "")
+  expect(change_windows_priority(r.known[id], 0, true) == "")
+  sleep(300000)
+  try read_windows(r)
+  expect(not r.known[id].paused and r.known[id].basic == 4)
+  expect(end_windows(r.known[id]) == "")
+  sleep(500000)
+  try read_windows(r)
+  expect(not contains(r.known, id))
+  try delete_file(file)
+  # Something on this Windows always waits for a connection.
+  let all = read_connections(r)
+  let named = 0
+  for one in all
+    if one.name != "" and one.state == "Waits for others"
+      named += 1
+  expect(named > 0)

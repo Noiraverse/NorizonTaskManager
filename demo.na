@@ -8,7 +8,7 @@ fn some(seed: int, most: int) -> int
 fn read_demo(r: Reader)
   let names = ["browser.exe", "paint.exe", "music.exe", "editor.exe", "mail.exe", "photos.exe", "chat.exe", "game launcher.exe", "backup.exe", "calendar.exe", "notes.exe", "video call.exe", "sync.exe", "printer.exe", "weather.exe", "clock.exe", "maps.exe", "archive.exe", "terminal.exe", "sound settings.exe", "keyboard.exe", "updates.exe", "search.exe", "desktop.exe"]
   let sizes = [310, 420, 95, 260, 140, 380, 210, 170, 60, 45, 38, 290, 52, 18, 33, 12, 120, 24, 47, 15, 9, 41, 73, 160]
-  let work = [24, 14, 8, 11, 1, 0, 3, 0, 9, 0, 0, 16, 2, 0, 0, 0, 0, 0, 4, 0, 0, 0, 1, 6]
+  let work = [24, 14, 8, 11, 1, 0, 3, 0, 0, 0, 0, 16, 2, 0, 0, 0, 0, 0, 4, 0, 0, 0, 1, 6]
   let again = [14, 1, 1, 2, 1, 1, 5, 3, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1]
   begin_round(r)
   # A round is a second here, however fast they come.
@@ -16,6 +16,9 @@ fn read_demo(r: Reader)
   r.cores = 16
   let id = 400
   let all = 0.0
+  # What the desktop started, and in every program what its first process started.
+  let desktop = 0
+  let above: [int] = []
   for i, name in names
     for k in 0..again[i]
       id += 4 + some(id, 60) * 4
@@ -33,6 +36,17 @@ fn read_demo(r: Reader)
         moved += int(number(some(id + r.round, 900000)) * wave)
       update_program(r, r.known[id], (sizes[i] * 1048576 + some(id, 4000000)) // (1 + k // 2), time, moved, 4 + some(id, 40))
       all += r.known[id].load
+      if k == 0
+        push(above, id)
+      else
+        r.known[id].parent = above[i]
+      if name == "desktop.exe"
+        desktop = id
+      r.known[id].paused = name == "backup.exe"
+      r.known[id].hung = name == "game launcher.exe" and k == 0
+  for i, one in above
+    if one != desktop and i % 5 != 3
+      r.known[one].parent = desktop
   end_round(r)
   r.load = all
   r.memory_all = 34359738368

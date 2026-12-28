@@ -1,0 +1,281 @@
+# Answers questions of an AI assistant on the same PC, over the Model Context Protocol: `NorizonTaskManager --mcp` reads one question from
+# each line and writes one answer, as JSON. It only reads. It can't end or change anything, and never tells how a program was started or
+# for whom, because passwords can stand there.
+use noice
+use programs
+use windows
+use linux
+use acts
+use connections
+use holders
+use news
+use past
+use words
+
+const mcp_version = "2025-06-18"
+const most_answers = 200
+
+fn answer_assistant()
+  let r = Reader()
+  while true
+    let line = read_line()
+    if line == ""
+      return
+    if trim(line) == ""
+      continue
+    let out = answer_line(r, line)
+    if out != ""
+      print(out)
+
+fn wrapped_answer(id: text, name: text, what: text) -> text
+  return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"" + name + "\":" + what + "}"
+
+fn refusal(id: text, code: int, why: text) -> text
+  return wrapped_answer(id, "error", "{\"code\":" + text(code) + ",\"message\":" + noice.json_quoted(why) + "}")
+
+# "" for what needs no answer.
+fn answer_line(r: Reader, line: text) -> text
+  let data = noice.read_json(line) else
+    return refusal("null", -32700, "This is no JSON.")
+  let at = noice.json_at(data, 0, "id")
+  let way = noice.json_text(data, noice.json_at(data, 0, "method"))
+  if at < 0
+    return ""
+  let kind = noice.json_kind(data, at)
+  let id = "null"
+  if kind == "text"
+    id = noice.json_quoted(noice.json_text(data, at))
+  else if kind == "number"
+    id = noice.json_text(data, at)
+  let given = noice.json_at(data, 0, "params")
+  if way == "initialize"
+    return wrapped_answer(id, "result", "{\"protocolVersion\":\"" + mcp_version + "\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"norizon-task-manager\",\"version\":\"" + own_version + "\"}}")
+  if way == "ping"
+    return wrapped_answer(id, "result", "{}")
+  if way == "tools/list"
+    return wrapped_answer(id, "result", tools_text())
+  if way != "tools/call"
+    return refusal(id, -32601, "Norizon Task Manager doesn't know this method.")
+  let name = noice.json_text(data, noice.json_at(data, given, "name"))
+  let words = noice.json_at(data, given, "arguments")
+  let done = use_tool(r, data, name, words) else problem
+    return told(id, problem.message, "true")
+  return told(id, done, "false")
+
+fn told(id: text, said: text, wrong: text) -> text
+  return wrapped_answer(id, "result", "{\"content\":[{\"type\":\"text\",\"text\":" + noice.json_quoted(said) + "}],\"isError\":" + wrong + "}")
+
+fn tool_text(name: text, what: text, fields: text, needs: text) -> text
+  return "{\"name\":\"" + name + "\",\"description\":" + noice.json_quoted(what) + ",\"inputSchema\":{\"type\":\"object\",\"properties\":{" + fields + "},\"required\":[" + needs + "]},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}}"
+
+fn field_text(name: text, kind: text, what: text) -> text
+  return "\"" + name + "\":{\"type\":\"" + kind + "\",\"description\":" + noice.json_quoted(what) + "}"
+
+fn tools_text() -> text
+  let search = "Words such as chat, fields such as name:chat, id:812, parent:812, memory:>500 (in MB), processor:>5 (in percent), is:paused or is:hung. A space means and, a comma means or."
+  let out: [text] = []
+  push(out, tool_text("programs", "What the PC is busy with right now: its load, its memory and the busiest programs. Takes up to a second.", join([field_text("sort", "string", "processor (the default), memory or disk"), field_text("search", "string", search), field_text("each_process", "boolean", "Lists each process instead of adding up those with the same name"), field_text("count", "integer", "How many, 20 without this and at most 200")], ","), ""))
+  push(out, tool_text("program", "One process: its file, priority, age, threads, what started it and what it started.", field_text("id", "integer", "The number of the process"), "\"id\""))
+  push(out, tool_text("connections", "Which program uses which network connection or port.", field_text("search", "string", "A port or process number, or words from the program, address or state"), ""))
+  push(out, tool_text("who_holds", "Which programs hold a file open, or anything in a folder, so that it can't be deleted or changed.", field_text("path", "string", "The whole path"), "\"path\""))
+  push(out, tool_text("history", "How busy the PC was in the last 30 days, and which programs were the busiest then. Only times when Norizon Task Manager was open are known.", join([field_text("from", "string", "The start in the PC's own time, such as 2026-12-28 14:05. One hour ago without this"), field_text("to", "string", "The end, now without this")], ","), ""))
+  return "{\"tools\":[" + join(out, ",") + "]}"
+
+fn use_tool(r: Reader, data: noice.Json, name: text, words: int) -> text or mistake
+  if name == "programs"
+    try read_twice(r)
+    let count = clamp(int(noice.json_number(data, noice.json_at(data, words, "count"), 20.0)), 1, most_answers)
+    let each = noice.json_text(data, noice.json_at(data, words, "each_process")) == "true"
+    return programs_said(r, noice.json_text(data, noice.json_at(data, words, "search")), noice.json_text(data, noice.json_at(data, words, "sort")), each, count)
+  if name == "program"
+    try read_twice(r)
+    let id = int(noice.json_text(data, noice.json_at(data, words, "id"))) else -1
+    return try program_said(r, id)
+  if name == "connections"
+    try read_twice(r)
+    return connections_said(read_connections(r), noice.json_text(data, noice.json_at(data, words, "search")))
+  if name == "who_holds"
+    try read_twice(r)
+    return try holders_said(r, noice.json_text(data, noice.json_at(data, words, "path")))
+  if name == "history"
+    let folder = try noice.app_folder("Norizon Task Manager")
+    return try history_said(folder + "/history", noice.json_text(data, noice.json_at(data, words, "from")), noice.json_text(data, noice.json_at(data, words, "to")), seconds_now())
+  fail "There is no tool with this name."
+
+# How busy a program is can only be seen between two looks.
+fn read_twice(r: Reader) or mistake
+  if r.round > 0 and clock() - r.at < 10000000
+    if clock() - r.at < 300000
+      return
+  else
+    try read_now(r)
+    sleep(700000)
+  try read_now(r)
+
+fn read_now(r: Reader) or mistake
+  if platform() == "windows"
+    try read_windows(r)
+    find_hung(r)
+  else
+    try read_linux(r)
+
+fn programs_said(r: Reader, search: text, sorted: text, each: bool, count: int) -> text
+  let rows = rows_of(r, search, not each)
+  let order: [Kid] = []
+  for i, row in rows
+    let much = row.load
+    if sorted == "memory"
+      much = number(row.memory // 1024)
+    else if sorted == "disk"
+      much = number(row.speed)
+    push(order, Kid(id=i, much=much))
+  sort(order, by=much)
+  reverse(order)
+  let out = [f"Processor {tenths(r.load)}% of {r.cores} cores, memory {size_text(r.memory)} of {size_text(r.memory_all)}, {length(r.known)} processes, read and written {size_text(r.speed)}/s"]
+  if each
+    push(out, "name\tid\tprocessor\tmemory\tread and written")
+  else
+    push(out, "name\tprocesses\tprocessor\tmemory\tread and written")
+  for i in 0..min(count, length(order))
+    let row = rows[order[i].id]
+    let second = row.count
+    if each
+      second = row.id
+    let state = ""
+    if row.paused > 0
+      state = "\tpaused"
+    if row.hung > 0
+      state += "\tdoesn't answer"
+    push(out, f"{row.name}\t{second}\t{tenths(row.load)}%\t{size_text(row.memory)}\t{size_text(row.speed)}/s{state}")
+  if length(order) > count
+    push(out, f"{length(order) - count} more")
+  return join(out, "\n")
+
+# The name of a person can stand in the path of a program, so their own folder gets a short name.
+fn private_path(path: text) -> text
+  let home = environment("USERPROFILE")
+  if home != "" and starts_with(lower(path), lower(home))
+    return "%USERPROFILE%" + slice(path, length(home), length(path))
+  return path
+
+fn program_said(r: Reader, id: int) -> text or mistake
+  let p = get(r.known, id, none)
+  if p
+    let out = [f"{p.name}, number {p.id}", f"processor {tenths(p.load)}%, memory {size_text(p.memory)}, read and written {size_text(p.speed)}/s, {p.threads} threads", f"running for {time_text(age_of(false, p))}"]
+    if platform() == "windows"
+      push(out, f"priority: {priority_text(p)}")
+    if p.paused
+      push(out, "It is paused.")
+    if p.hung
+      push(out, "One of its windows doesn't answer.")
+    let path = path_of_program(false, p)
+    if path != ""
+      push(out, f"file: {private_path(path)}")
+    let above = parent_of(r, p)
+    if above
+      push(out, f"started by: {above.name} ({above.id})")
+    for other, child in r.known
+      let mine = parent_of(r, child)
+      if mine
+        if mine.id == id and length(out) < most_answers
+          push(out, f"started: {child.name} ({child.id})")
+    return join(out, "\n")
+  fail "No program with this number is running."
+
+fn connections_said(all: [Connection], search: text) -> text
+  let out = ["program\tid\tkind\there\tport\tthere\tport\tstate"]
+  let count = 0
+  for one in all
+    if not is_connection_wanted(one, search)
+      continue
+    count += 1
+    if count <= most_answers
+      push(out, f"{one.name}\t{one.id}\t{one.kind}\t{one.near}\t{one.port}\t{one.far}\t{one.far_port}\t{one.state}")
+  if count > most_answers
+    push(out, f"{count - most_answers} more. A search finds fewer.")
+  return join(out, "\n")
+
+fn holders_said(r: Reader, path: text) -> text or mistake
+  if platform() != "windows"
+    fail "This only works on Windows."
+  let h = Holders()
+  start_holders(h, path)
+  if h.path == ""
+    fail "The path is missing."
+  if h.said != ""
+    fail h.said
+  let more = go_on_with_holders(h, 5000000)
+  let out: [text] = []
+  for i, id in h.ids
+    let name = "ended meanwhile"
+    let p = get(r.known, id, none)
+    if p
+      name = p.name
+    push(out, f"{name} ({id}) holds {h.counts[i]}, the first is {private_path(h.files[i])}")
+  if length(out) == 0 and h.failed >= h.asked
+    return "Windows doesn't say who holds it."
+  if length(out) == 0
+    push(out, "No program holds it.")
+  if h.failed > 0
+    push(out, f"Windows didn't say it for {h.failed} of {h.asked} files.")
+  if more or h.asked >= most_files
+    push(out, f"Only the first {h.asked} files were looked at.")
+  return join(out, "\n")
+
+fn moment_from_text(what: text, otherwise: int) -> int or mistake
+  if trim(what) == ""
+    return otherwise
+  let parts = split(replace(what, "T", " "))
+  if length(parts) != 2
+    fail f"This is no time such as 2026-12-28 14:05: {what}"
+  let at = noice.moment_at(parts[0], slice(parts[1], 0, min(length(parts[1]), 5))) // 1000
+  if at <= 0
+    fail f"This is no time such as 2026-12-28 14:05: {what}"
+  return at
+
+fn history_said(folder: text, from: text, to: text, now: int) -> text or mistake
+  let end = try moment_from_text(to, now)
+  let start = try moment_from_text(from, end - 3600)
+  if start >= end or end - start > 31 * 86400
+    fail "The start has to be before the end, and not more than 31 days."
+  let count = clamp((end - start) // 60, 1, 24)
+  let each = (end - start + count - 1) // count
+  let parts: [Frame] = []
+  for i in 0..count
+    push(parts, Frame())
+  let all = Frame()
+  let day = start
+  let seen: [text] = []
+  # A minute that began before midnight is in the file of the day after.
+  while day <= end + 86400
+    let name = day_of_seconds(day)
+    day += 43200
+    if contains(seen, name) or not exists(f"{folder}/{name}.txt")
+      continue
+    push(seen, copy(name))
+    for line in lines(try read_file(f"{folder}/{name}.txt"))
+      let one = frame_in(line)
+      if one.long > 0 and one.at >= start and one.at < end
+        add_frame(parts[(one.at - start) // each], one)
+        add_frame(all, one)
+  if all.long == 0
+    return "Nothing is known about this time. Norizon Task Manager was closed, or the PC was off. The last minute comes only when it is over."
+  let out = ["from\tprocessor\tmemory\tread and written\tbusiest program"]
+  for i, one in parts
+    if one.long == 0
+      push(out, f"{clock_text(start + i * each, true)}\tnothing known")
+      continue
+    let most = 0.0
+    let name = ""
+    for busy in one.busy
+      if busy.load > most
+        most = busy.load
+        name = f"{busy.name} {tenths(busy.load)}%"
+    push(out, f"{clock_text(start + i * each, true)}\t{tenths(one.load)}%\t{size_text(one.memory)}\t{size_text(one.speed)}/s\t{name}")
+  push(out, "", "Busiest in all of this time:", "name\tprocessor\tmemory\tread and written")
+  sort(all.busy, by=load)
+  reverse(all.busy)
+  for i in 0..min(15, length(all.busy))
+    let busy = all.busy[i]
+    push(out, f"{busy.name}\t{tenths(busy.load)}%\t{size_text(busy.memory)}\t{size_text(busy.speed)}/s")
+  return join(out, "\n")

@@ -20,5 +20,6 @@ Without the 500, version 0.0.13 opened in 5.9 ms against 12.7 ms. btop shows mor
 3. The full race on Windows, on an open screen and with the Task Manager of Windows. [goals.md](goals.md) has what was measured on a hidden desktop.
 4. Startup programs: list Store apps and scheduled tasks too, and switch those for everyone, which needs an administrator.
 5. A signature, so that Windows warns people less. That costs money, because SignPath only signs open-source projects for free, and Norizon Task Manager is source-available.
-6. Say when there is a new version.
-7. Processes as a tree, priority, services.
+6. Services: list, start and stop them. Starting and stopping needs an administrator.
+7. Ideas from Argus that aren't here yet: rules that set a priority whenever a program starts, network and graphics card use for each program, a hint when a program keeps opening handles, the health and temperature of disks, and an icon beside the clock.
+8. Keep the history while the window is closed. That needs the icon beside the clock first.

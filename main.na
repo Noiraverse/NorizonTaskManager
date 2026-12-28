@@ -5,12 +5,17 @@ use windows
 use linux
 use demo
 use pc
+use words
 use charts
 use acts
 use measure
 use program_icons
 use startup
 use news
+use connections
+use holders
+use past
+use assist
 
 const warm = 15774805
 const hot = 15226432
@@ -20,7 +25,22 @@ const dark_hot = 12333085
 const cool = 7253199
 const calm = 10339502
 
-record App search="" view=0 loads:[number] memories:[number] speeds:[number] rows:[Row] cells:[[text]] doomed:[int] name="" said="" find=false demo=false about=0 path="" seen=-1 sorted=2 title="" facts="" light=false lead=""
+# The pages, in the order of their tabs. The settings keep the names.
+const page_names = "Programs,Processes,Connections,Files,History,Charts,Startup,About"
+const programs_page = 0
+const processes_page = 1
+const connections_page = 2
+const files_page = 3
+const history_page = 4
+const charts_page = 5
+const startup_page_number = 6
+const about_page_number = 7
+
+# What each page needs for itself. `tree` puts the processes under those that started them. `asks` is what a question in the middle
+# of the window is about: "" for none, "end" and "priority" for the programs in `doomed`.
+record Pages connections:[Connection] shown:[int] cells:[[text]] seek="" read_at=0 held:[[text]] typed="" choosing=0
+
+record App search="" view=0 loads:[number] memories:[number] speeds:[number] rows:[Row] cells:[[text]] doomed:[int] name="" said="" find=false demo=false about=0 path="" seen=-1 sorted=2 title="" facts="" light=false lead="" tree=false asks="" frozen=false
 
 fn read_system(app: App, r: Reader) or mistake
   if app.demo
@@ -34,25 +54,28 @@ fn read_whole(app: App, pc: Pc) or mistake
   if app.demo
     demo_pc(pc)
   else if platform() == "windows"
-    read_windows_pc(pc, app.view == 2)
+    read_windows_pc(pc, app.view == charts_page)
   else
-    try read_linux_pc(pc, app.view == 2)
+    try read_linux_pc(pc, app.view == charts_page)
 
 fn main()
+  if contains(args(), "--mcp")
+    answer_assistant()
+    return
   if platform() == "windows"
     say_open()
   let app = App(demo=contains(args(), "--demo"))
   let r = Reader()
   let pc = Pc()
   let table = new_table()
-  refresh(app, r)
+  refresh(app, table, r)
   if app.demo
     for i in 0..60
-      refresh(app, r)
+      refresh(app, table, r)
       read_whole(app, pc) else
         break
-  let window = noice.open_quick("Norizon Task Manager", 860, 620)
-  noice.set_smallest(window, 520, 360)
+  let window = noice.open_quick("Norizon Task Manager", 900, 640)
+  noice.set_smallest(window, 760, 500)
   let ui = noice.Ui()
   app.light = noice.system_is_light()
   if app.light
@@ -72,10 +95,18 @@ fn main()
   let starts = Startup()
   let start_table = new_start_table()
   let past_table = new_past_table()
+  let pages = Pages()
+  let wires_table = new_connections_table()
+  let holders = Holders()
+  let held_table = new_held_table()
+  let finds = noice.Files()
+  let past = Past()
+  let busy_table = new_busy_table()
   let opened = clock()
   let news = News()
   if not app.demo
     keep_news(news, settings, false)
+    keep_past(past, settings, false)
   while noice.next_frame(window, ui, parts_of_page(news))
     if m.on and m.start == 0 and clock() - opened > 5000000
       start_measure(m)
@@ -84,24 +115,35 @@ fn main()
     if noice.every(window, 1.0)
       if read_round(app, r)
         count_part(m, 0)
-        fill_list(app, r)
+        if platform() == "windows" and not app.demo
+          find_hung(r)
+        # While somebody holds Ctrl, every row stays where it is.
+        app.frozen = ui.ctrl and app.view <= processes_page
+        if not app.frozen
+          fill_list(app, table, r)
+        if not app.demo
+          follow_past(past, r)
       count_part(m, 1)
       read_whole(app, pc) else problem
         app.said = problem.message
       count_part(m, 4)
     if app.lead == ""
       app.lead = room_for_icon(ui)
-      fill_list(app, r)
+      fill_list(app, table, r)
+    if app.frozen and not ui.ctrl
+      app.frozen = false
+      fill_list(app, table, r)
     count_part(m, 1)
     if not m.on
       follow_news(window, news, app.demo)
     if news.found != ""
       news_line(ui, news)
-    page(window, ui, news, icons, app, r, pc, table, starts, start_table, past_table)
+    page(window, ui, news, icons, app, r, pc, table, starts, start_table, past_table, pages, wires_table, holders, held_table, finds, past, busy_table)
     count_part(m, 2)
     if not app.demo
       keep_choices(app, table, settings, true)
       keep_news(news, settings, true)
+      keep_past(past, settings, true)
     if m.start > 0 and clock() - m.start > 30000000
       print_measure(m)
       return
@@ -132,25 +174,43 @@ fn take_over_old_files()
 # How the person looks at the list, for the next time.
 fn keep_choices(app: App, table: noice.Table, settings: noice.Settings, write: bool)
   if write
-    noice.set_setting(settings, "view", text(app.view))
+    noice.set_setting(settings, "page", split(page_names, ",")[app.view])
+    noice.set_setting(settings, "tree", text(app.tree))
     noice.set_setting(settings, "sort", text(table.sort))
     noice.set_setting(settings, "down", text(table.down))
     return
-  let view = int(noice.setting(settings, "view", "0")) else 0
+  let view = find(split(page_names, ","), noice.setting(settings, "page", "Programs"))
   let sort = int(noice.setting(settings, "sort", "2")) else 2
-  set_view(app, table, clamp(view, 0, 4))
+  app.tree = noice.setting(settings, "tree", "false") == "true"
+  set_view(app, table, max(view, 0))
   table.sort = clamp(sort, -1, 4)
   table.down = noice.setting(settings, "down", "true") == "true"
+
+fn keep_past(past: Past, settings: noice.Settings, write: bool)
+  if write
+    noice.set_setting(settings, "history", text(past.on))
+    return
+  past.on = noice.setting(settings, "history", "true") == "true"
+  let folder = noice.app_folder("Norizon Task Manager") else
+    return
+  open_past(past, folder)
 
 # The names say which row is which in the list of programs, and the numbers in that of the processes.
 fn set_view(app: App, table: noice.Table, view: int)
   if view == app.view
     return
   app.view = view
+  app.said = ""
   table.chosen = -1
+  set_key(app, table)
+
+fn set_key(app: App, table: noice.Table)
   table.key = 0
-  if view == 1
+  if app.view == processes_page
     table.key = 4
+    if app.tree
+      # The program itself looks for the chosen one there.
+      table.key = -1
 
 fn new_table() -> noice.Table
   return noice.Table(parts=[0.0, 100.0, 110.0, 150.0, 90.0], right=[1, 2, 3, 4], sort=2, down=true, key=0)
@@ -160,9 +220,9 @@ fn remember(values: [number], value: number)
   if length(values) > 60
     remove(values, 0)
 
-fn refresh(app: App, r: Reader)
+fn refresh(app: App, table: noice.Table, r: Reader)
   if read_round(app, r)
-    fill_list(app, r)
+    fill_list(app, table, r)
 
 fn read_round(app: App, r: Reader) -> bool
   read_system(app, r) else problem
@@ -175,14 +235,37 @@ fn read_round(app: App, r: Reader) -> bool
   remember(app.speeds, number(r.speed))
   return true
 
-fn fill_list(app: App, r: Reader)
-  app.rows = rows_of(r, app.search, app.view == 0)
+fn in_tree(app: App) -> bool
+  return app.view == processes_page and app.tree
+
+fn fill_list(app: App, table: noice.Table, r: Reader)
+  if in_tree(app)
+    let chosen = -1
+    if table.chosen >= 0 and table.chosen < length(app.rows)
+      chosen = app.rows[table.chosen].id
+    app.rows = tree_of(r, app.search, table.sort, table.down)
+    table.chosen = -1
+    for i, row in app.rows
+      if row.id == chosen
+        table.chosen = i
+  else
+    app.rows = rows_of(r, app.search, app.view == programs_page)
   clear(app.cells)
   for row in app.rows
     let last = text(row.id)
-    if app.view == 0
+    if app.view == programs_page
       last = text(row.count)
-    push(app.cells, [app.lead + row.name, percent(row.load), noice.format_size(row.memory), speed_text(row.speed), last])
+    push(app.cells, [app.lead + repeated("    ", min(row.deep, most_deep)) + row.name + state_of(row), percent(row.load), noice.format_size(row.memory), speed_text(row.speed), last])
+
+# What stands behind the name of a program that isn't as usual.
+fn state_of(row: Row) -> text
+  if row.hung > 0
+    return "  (doesn't answer)"
+  if row.paused == 0
+    return ""
+  if row.paused == row.count
+    return "  (paused)"
+  return f"  ({row.paused} paused)"
 
 fn percent(load: number) -> text
   return noice.format_number(load, 1) + "%"
@@ -192,7 +275,7 @@ fn speed_text(speed: int) -> text
     return ""
   return noice.format_size(speed) + "/s"
 
-fn page(window: noice.Window, ui: noice.Ui, news: News, icons: ProgramIcons, app: App, r: Reader, pc: Pc, table: noice.Table, starts: Startup, start_table: noice.Table, past_table: noice.Table)
+fn page(window: noice.Window, ui: noice.Ui, news: News, icons: ProgramIcons, app: App, r: Reader, pc: Pc, table: noice.Table, starts: Startup, start_table: noice.Table, past_table: noice.Table, pages: Pages, wires_table: noice.Table, holders: Holders, held_table: noice.Table, finds: noice.Files, past: Past, busy_table: noice.Table)
   noice.start_row(ui, [0.0, 0.0, 0.0])
   card(ui, "Processor", percent(r.load), f"{r.cores} cores", app.loads, 100.0, warm)
   card(ui, "Memory", noice.format_size(r.memory), "of " + noice.format_size(r.memory_all), app.memories, 100.0, cool)
@@ -203,50 +286,256 @@ fn page(window: noice.Window, ui: noice.Ui, news: News, icons: ProgramIcons, app
   noice.end_row(ui)
 
   noice.start_row(ui, [-1.0, 0.0, 110.0])
-  let view = noice.tabs(ui, ["Programs", "Processes", "Charts", "Startup", "About"], app.view)
-  if view != 3
+  let view = noice.tabs(ui, split(page_names, ","), app.view)
+  noice.skip(ui)
+  if window.dropped != ""
+    # Whatever page is open, a file on the window asks who holds it.
+    view = files_page
+    pages.typed = copy(window.dropped)
+    start_holders(holders, pages.typed)
+  if view != startup_page_number
     # Read again the next time, because it can change meanwhile.
     starts.read_at = 0
-  if view >= 2 or app.view >= 2
+  if view != app.view
     set_view(app, table, view)
-    if view >= 2
-      # No search here, but Ctrl+F still leads to it.
-      if noice.shortcut(ui, "Ctrl+F")
-        set_view(app, table, 0)
-        fill_list(app, r)
-        app.find = true
-      noice.skip(ui)
-      if view == 3
-        startup_button(ui, starts, start_table, app.demo)
-      else
-        noice.skip(ui)
-      noice.end_row(ui)
-      if view == 3
-        startup_page(ui, starts, start_table, past_table, app.demo)
-        return
-      if view == 4
-        about_page(window, ui, news, app.demo)
-        noice.skip(ui)
-        return
-      charts(ui, pc, warm, calm, cool)
-      noice.words_right(ui, f"{length(r.known)} processes, {noice.format_int(r.threads)} threads", ui.quiet)
-      return
-    fill_list(app, r)
+    fill_list(app, table, r)
+  if view > connections_page and noice.shortcut(ui, "Ctrl+F")
+    # No search here, but Ctrl+F still leads to it.
+    set_view(app, table, programs_page)
+    fill_list(app, table, r)
+    app.find = true
+    view = programs_page
+  let chosen = table.chosen
+  let some = chosen >= 0 and chosen < length(app.rows)
+  let ends = false
+  if view <= processes_page
+    noice.start_off(ui, not some)
+    ends = noice.button(ui, "End program")
+    noice.end_off(ui)
+  else if view == startup_page_number
+    startup_button(ui, starts, start_table, app.demo)
+  else
+    noice.skip(ui)
+  noice.end_row(ui)
+  let counts = f"{length(r.known)} processes, {noice.format_int(r.threads)} threads"
+  if view == startup_page_number
+    startup_page(ui, starts, start_table, past_table, app.demo)
+    return
+  if view == about_page_number
+    about_page(window, ui, news, app.demo)
+    noice.skip(ui)
+    return
+  if view == charts_page
+    charts(ui, pc, warm, calm, cool)
+    noice.words_right(ui, counts, ui.quiet)
+    return
+  if view == history_page
+    past_page(ui, past, busy_table, r, app.demo, [warm, cool, calm])
+    history_line(ui, app, past)
+    return
+  if view == files_page
+    files_shown(ui, app, r, pages, holders, held_table, finds)
+    return
+  if view == connections_page
+    connections_shown(ui, app, r, table, pages, wires_table)
+    return
+  programs_shown(window, ui, icons, app, r, table, ends, counts)
+
+fn history_line(ui: noice.Ui, app: App, past: Past)
+  noice.start_row(ui, [0.0, 130.0])
+  let said = "Kept only on this PC, for 30 days, while Norizon Task Manager is open."
+  if past.said != ""
+    said = past.said
+  noice.words(ui, said, ui.quiet)
+  if noice.button(ui, "Delete history")
+    app.asks = "history"
+  noice.end_row(ui)
+  if app.asks == "history"
+    let answer = noice.ask(ui, "Delete the history?", "Everything it has kept about the last 30 days is gone then.", ["Cancel", "Delete"])
+    if answer == 1 and not app.demo
+      forget_past(past)
+    if answer >= 0
+      app.asks = ""
+
+fn new_connections_table() -> noice.Table
+  return noice.Table(parts=[0.0, 50.0, 170.0, 60.0, 170.0, 60.0, 130.0], right=[3, 5], sort=3)
+
+fn new_held_table() -> noice.Table
+  return noice.Table(parts=[220.0, 80.0, 70.0, 0.0], right=[1, 2])
+
+# Goes to a program in the list of all processes.
+fn go_to(app: App, table: noice.Table, r: Reader, id: int)
+  if not contains(r.known, id)
+    app.said = "This program has ended."
+    return
+  set_view(app, table, processes_page)
+  app.search = ""
+  fill_list(app, table, r)
+  for i, row in app.rows
+    if row.id == id
+      table.chosen = i
+      table.finds = true
+
+fn connections_shown(ui: noice.Ui, app: App, r: Reader, programs: noice.Table, pages: Pages, table: noice.Table)
+  noice.start_column(ui, [-1.0, 0.0])
+  if app.find or noice.shortcut(ui, "Ctrl+F")
+    noice.focus_next(ui)
+    app.find = false
+  let seek = noice.edit(ui, pages.seek, "Find a port, a program or an address, such as: 8080")
+  if seek != pages.seek or pages.read_at == 0 or clock() - pages.read_at > 2000000 and not ui.ctrl
+    # The rows have no name of their own, so the chosen one is found by all that it says.
+    let chosen = ""
+    if table.chosen >= 0 and table.chosen < length(pages.cells)
+      chosen = join(pages.cells[table.chosen], "|")
+    pages.seek = seek
+    pages.read_at = clock()
+    if app.demo
+      pages.connections = made_up_connections(r)
+    else
+      pages.connections = read_connections(r)
+    pages.cells = []
+    pages.shown = []
+    table.chosen = -1
+    for i, one in pages.connections
+      if not is_connection_wanted(one, seek)
+        continue
+      let port = text(one.port)
+      let far_port = ""
+      if one.far != ""
+        far_port = text(one.far_port)
+      push(pages.shown, i)
+      push(pages.cells, [copy(one.name), one.kind, copy(one.near), port, copy(one.far), far_port, copy(one.state)])
+      if chosen != "" and join(pages.cells[length(pages.cells) - 1], "|") == chosen
+        table.chosen = length(pages.cells) - 1
+  for i, row in pages.cells
+    noice.color_cell(table, i, 0, ui.front)
+  let opened = noice.table(ui, table, ["Program", "Kind", "Address here", "Port", "Address there", "Port", "State"], pages.cells)
+  let does = noice.context(ui, ["Go to the program", "End program", "Copy this line"])
+  noice.end_column(ui)
+  if opened
+    does = 0
+  let some = table.chosen >= 0 and table.chosen < length(pages.shown)
+  let said = app.said
+  if some and does >= 0
+    let one = pages.connections[pages.shown[table.chosen]]
+    if does == 0
+      go_to(app, programs, r, one.id)
+    else if does == 1
+      ask_about(app, r, one.id)
+    else
+      noice.copy_text(join(pages.cells[table.chosen], "\t"))
+  if said == ""
+    said = f"{length(pages.cells)} of {length(pages.connections)} connections. A double click goes to the program."
+  noice.words(ui, said, ui.quiet)
+  questions(ui, app, r)
+
+# Asks before one program ends that was chosen by its number.
+fn ask_about(app: App, r: Reader, id: int)
+  let p = get(r.known, id, none)
+  if p
+    app.name = p.name
+    app.doomed = [id]
+    app.asks = "end"
+
+fn files_shown(ui: noice.Ui, app: App, r: Reader, pages: Pages, h: Holders, table: noice.Table, finds: noice.Files)
+  noice.start_column(ui, [-1.0, 0.0])
+  noice.start_row(ui, [0.0, 90.0, 110.0, 90.0])
+  pages.typed = noice.edit(ui, pages.typed, "A file or folder that can't be deleted, moved or changed")
+  let asks = noice.entered(ui)
+  if noice.button(ui, "File...")
+    pages.choosing = 1
+  if noice.button(ui, "Folder...")
+    pages.choosing = 2
+  noice.start_off(ui, trim(pages.typed) == "")
+  asks = noice.button(ui, "Look") or asks
+  noice.end_off(ui)
+  noice.end_row(ui)
+  if asks
+    app.said = ""
+    start_holders(h, pages.typed)
+  let more = false
+  if app.demo and h.path != ""
+    h.said = ""
+    h.ids = programs_named(r, "editor.exe")
+    h.files = filled(length(h.ids), copy(h.path))
+    h.counts = filled(length(h.ids), 1)
+    h.asked = 1
+    h.waiting = []
+  else if h.path != ""
+    more = go_on_with_holders(h, 8000)
+  if more
+    ui.soon = 1
+  pages.held = []
+  for i, id in h.ids
+    let name = "Ended meanwhile"
+    let p = get(r.known, id, none)
+    if p
+      name = copy(p.name)
+    push(pages.held, [name, text(id), text(h.counts[i]), copy(h.files[i])])
+    noice.color_cell(table, i, 0, ui.front)
+  let opened = noice.table(ui, table, ["Program", "Number", "Files", "The first one"], pages.held)
+  let does = noice.context(ui, ["End program"])
+  noice.end_column(ui)
+  if (opened or does == 0) and table.chosen >= 0 and table.chosen < length(h.ids)
+    ask_about(app, r, h.ids[table.chosen])
+  let said = "Drop a file or folder anywhere on this window, and it says which programs hold it."
+  if app.said != ""
+    said = app.said
+  else if h.said != ""
+    said = h.said
+  else if more
+    said = f"Looking... {noice.format_int(h.asked)} files so far"
+  else if h.path != ""
+    said = f"Held by {counted_text(length(h.ids), "program")}, after a look at {counted_text(h.asked, "file")}. A double click ends one."
+    if length(h.ids) == 0
+      said = "No program holds it."
+    if h.failed >= h.asked and length(h.ids) == 0
+      said = "Windows doesn't say who holds it."
+    else if h.failed > 0
+      said += f" Windows didn't say it for {noice.format_int(h.failed)}."
+    if h.asked >= most_files
+      said += " There are more, which weren't looked at."
+  noice.words(ui, said, ui.quiet)
+  questions(ui, app, r)
+  if pages.choosing > 0
+    let answer = -1
+    if pages.choosing == 1
+      answer = noice.ask_open(ui, finds, "Which file?", [])
+    else
+      answer = noice.ask_folder(ui, finds, "Which folder?")
+    if answer >= 0
+      pages.choosing = 0
+    if answer == 0
+      pages.typed = copy(finds.file)
+      start_holders(h, pages.typed)
+
+fn counted_text(count: int, what: text) -> text
+  if count == 1
+    return f"1 {what}"
+  return f"{noice.format_int(count)} {what}s"
+
+fn programs_shown(window: noice.Window, ui: noice.Ui, icons: ProgramIcons, app: App, r: Reader, table: noice.Table, presses: bool, counts: text)
+  let ends = presses
+  noice.start_column(ui, [-1.0, 0.0])
+  let parts = [0.0]
+  if app.view == processes_page
+    parts = [0.0, 100.0]
+  noice.start_row(ui, parts)
   if app.find
     noice.focus_next(ui)
     app.find = false
-  let search = noice.edit(ui, app.search, "Find programs, such as: chat, music")
-  if search != app.search or view != app.view
-    if view != app.view
-      set_view(app, table, view)
-    app.search = search
-    fill_list(app, r)
-  let chosen = table.chosen
-  let some = chosen >= 0 and chosen < length(app.rows)
-  noice.start_off(ui, not some)
-  let ends = noice.button(ui, "End program")
-  noice.end_off(ui)
+  let search = noice.edit(ui, app.search, "Find programs, such as: chat, music   or   memory:>500   or   is:paused")
+  if app.view == processes_page
+    let tree = noice.check(ui, "As a tree", app.tree)
+    if tree != app.tree
+      app.tree = tree
+      table.chosen = -1
+      set_key(app, table)
+      fill_list(app, table, r)
   noice.end_row(ui)
+  if search != app.search
+    app.search = search
+    fill_list(app, table, r)
 
   let busy = warm
   let very_busy = hot
@@ -255,6 +544,10 @@ fn page(window: noice.Window, ui: noice.Ui, news: News, icons: ProgramIcons, app
     very_busy = dark_hot
   for i, row in app.rows
     noice.color_cell(table, i, 0, ui.front)
+    if row.hung > 0
+      noice.color_cell(table, i, 0, very_busy)
+    else if row.paused == row.count
+      noice.color_cell(table, i, 0, ui.quiet)
     if row.load >= 25.0
       noice.color_cell(table, i, 1, very_busy)
     else if row.load >= 1.0
@@ -262,30 +555,55 @@ fn page(window: noice.Window, ui: noice.Ui, news: News, icons: ProgramIcons, app
     else
       noice.color_cell(table, i, 1, ui.quiet)
   let last = "Running"
-  if app.view == 1
+  if app.view == processes_page
     last = "Number"
-  let opened = noice.table(ui, table, ["Program", "Processor", "Memory", "Read and written", last], app.cells)
+  let names = ["Program", "Processor", "Memory", "Read and written", last]
+  let opened = false
+  if in_tree(app)
+    for i in noice.start_rows(ui, table, names, length(app.cells))
+      noice.table_row(ui, table, app.cells[i], false, -1)
+    opened = noice.end_rows(ui, table)
+  else
+    opened = noice.table(ui, table, names, app.cells)
   # The first click on a number puts the largest first, because that's what people look for here.
-  if table.sorts and table.sort != app.sorted
-    table.down = table.sort > 0
+  if table.sorts
+    if table.sort != app.sorted
+      table.down = table.sort > 0
+    if in_tree(app)
+      fill_list(app, table, r)
     ui.soon = 1
   app.sorted = table.sort
   draw_icons(window, ui, icons, table, r, app.rows, app.demo)
-  let does = noice.context(ui, ["End program", "Details", "Open its folder", "Copy its name", "Copy its path"])
+  let pause = "Pause"
+  if table.chosen >= 0 and table.chosen < length(app.rows)
+    if app.rows[table.chosen].paused == app.rows[table.chosen].count
+      pause = "Let it go on"
+  let does = noice.context(ui, ["End program", "End it and what it started", pause, "Priority...", "Details", "Open its folder", "Copy its name", "Copy its path"])
+  noice.end_column(ui)
   if opened
-    does = 1
+    does = 4
   # A right click chooses its row first.
-  chosen = table.chosen
-  some = chosen >= 0 and chosen < length(app.rows)
+  let chosen = table.chosen
+  let some = chosen >= 0 and chosen < length(app.rows)
   ends = ends or does == 0
-  if some and does > 0
-    do_with(app, r, app.rows[chosen], does)
-  if some and (ends or noice.shortcut(ui, "Delete")) and length(app.doomed) == 0
+  if some and does > 3
+    do_with(app, r, app.rows[chosen], does - 3)
+  if some and app.asks == "" and (ends or does > 0 and does <= 3 or noice.shortcut(ui, "Delete"))
     let row = app.rows[chosen]
     app.name = row.name
     app.doomed = [row.id]
-    if app.view == 0
+    if app.view == programs_page
       app.doomed = programs_named(r, row.name)
+    app.said = ""
+    if does == 1
+      app.doomed = families_of(r, app.doomed)
+      app.asks = "end all"
+    else if does == 2
+      pause_all(app, r, row.paused < row.count)
+    else if does == 3
+      app.asks = "priority"
+    else
+      app.asks = "end"
   if noice.shortcut(ui, "Ctrl+F")
     app.find = true
 
@@ -293,23 +611,82 @@ fn page(window: noice.Window, ui: noice.Ui, news: News, icons: ProgramIcons, app
   let about = app.said
   if some
     # What it said was about the one before.
-    if app.seen != app.rows[chosen].id and length(app.doomed) == 0
+    if app.seen != app.rows[chosen].id and app.asks == ""
       app.seen = app.rows[chosen].id
       app.said = ""
       about = ""
-  if some and about == ""
+  if app.frozen
+    about = "Nothing moves while you hold Ctrl."
+  else if some and about == ""
     about = details(ui, app, r, app.rows[chosen])
   noice.words(ui, about, ui.quiet)
-  noice.words_right(ui, f"{length(r.known)} processes, {noice.format_int(r.threads)} threads", ui.quiet)
+  noice.words_right(ui, counts, ui.quiet)
   noice.end_row(ui)
-  if length(app.doomed) > 0
+  questions(ui, app, r)
+
+fn families_of(r: Reader, ids: [int]) -> [int]
+  let out: [int] = []
+  for id in ids
+    for one in family_of(r, id)
+      if not contains(out, one)
+        push(out, one)
+  return out
+
+# Does it with each chosen program, and says how it went.
+fn pause_all(app: App, r: Reader, on: bool)
+  let what = "goes on"
+  if on
+    what = "is paused. It keeps its memory and does nothing until you let it go on"
+  app.said = f"{app.name} {what}."
+  if app.demo
+    app.said = "Nothing is paused here, because this PC is made up"
+  else
+    for id in app.doomed
+      let p = get(r.known, id, none)
+      if p
+        if p.paused == on
+          # Windows counts how often it was paused, so once more would have to be taken back twice.
+          continue
+        let why = pause_program(p, on)
+        if why != ""
+          app.said = why
+  clear(app.doomed)
+
+# The questions in the middle of the window. They come after everything else on a page.
+fn questions(ui: noice.Ui, app: App, r: Reader)
+  if app.asks == "end" or app.asks == "end all"
     ask_to_end(ui, app, r)
+  else if app.asks == "priority"
+    ask_priority(ui, app, r)
   else if app.title != ""
     let answer = noice.ask(ui, app.title, app.facts, ["Close", "Copy"])
     if answer == 1
       noice.copy_text(app.title + "\n" + app.facts)
     if answer >= 0
       app.title = ""
+
+fn ask_priority(ui: noice.Ui, app: App, r: Reader)
+  let now = ""
+  if length(app.doomed) > 0 and not app.demo
+    let p = get(r.known, app.doomed[0], none)
+    if p
+      if priority_text(p) != ""
+        now = f"It is {priority_text(p)} now. "
+  let answer = noice.ask(ui, f"Priority of {app.name}", now + "A program with a higher priority goes first when the processor is busy. Efficiency mode also lets it run slowly, to save power. This lasts until the program ends.", ["Cancel", "Efficiency mode", "Low", "Normal", "High"])
+  if answer < 0
+    return
+  if answer > 0 and app.demo
+    app.said = "Nothing changes here, because this PC is made up"
+  else if answer > 0
+    app.said = f"{app.name} has {["efficiency mode", "a low priority", "a normal priority", "a high priority"][answer - 1]} now."
+    for id in app.doomed
+      let p = get(r.known, id, none)
+      if p
+        let why = change_priority(p, [0, 0, 2, 4][answer - 1], answer == 1)
+        if why != ""
+          app.said = why
+  app.asks = ""
+  clear(app.doomed)
 
 fn do_with(app: App, r: Reader, row: Row, what: int)
   let p = get(r.known, row.id, none)
@@ -318,7 +695,7 @@ fn do_with(app: App, r: Reader, row: Row, what: int)
     if what == 1
       app.title = p.name
       app.facts = facts_of(app.demo, p)
-      if app.view == 0 and row.count > 1
+      if app.view == programs_page and row.count > 1
         app.facts = f"One of {row.count} processes. The page Processes has them all.\n" + app.facts
     else if what == 2
       if app.demo or not open_folder_of(p)
@@ -356,7 +733,9 @@ fn details(ui: noice.Ui, app: App, r: Reader, row: Row) -> text
 
 fn ask_to_end(ui: noice.Ui, app: App, r: Reader)
   let what = "What isn't saved in it is lost."
-  if length(app.doomed) > 1
+  if app.asks == "end all"
+    what = f"This ends {length(app.doomed)} processes: it, and everything it started. What isn't saved in them is lost."
+  else if length(app.doomed) > 1
     what = f"{length(app.doomed)} processes have this name, and all of them end. What isn't saved in them is lost."
   let answer = noice.ask(ui, f"End {app.name}?", what, ["Cancel", "End"])
   if answer < 0
@@ -371,6 +750,7 @@ fn ask_to_end(ui: noice.Ui, app: App, r: Reader)
         let why = end_program(p)
         if why != ""
           app.said = why
+  app.asks = ""
   clear(app.doomed)
 
 # A value with its last minute behind it.

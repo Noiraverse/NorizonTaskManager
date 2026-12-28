@@ -62,6 +62,7 @@ Filename: "{app}\NorizonTaskManager.exe"; Description: "{cm:LaunchProgram,Norizo
 ; What it keeps for the next time, such as the place of its window.
 Type: files; Name: "{userappdata}\Norizon Task Manager\settings.txt"
 Type: files; Name: "{userappdata}\Norizon Task Manager\startup history.txt"
+Type: filesandordirs; Name: "{userappdata}\Norizon Task Manager\history"
 Type: dirifempty; Name: "{userappdata}\Norizon Task Manager"
 ; The same from Task Radar, if the new version was never opened.
 Type: files; Name: "{userappdata}\Task Radar\settings.txt"
