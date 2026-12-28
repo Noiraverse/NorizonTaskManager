@@ -115,6 +115,9 @@ Check "the new version installs over Task Radar ($code)" ($code -eq 0)
 Check "and closes it first" $process.WaitForExit(5000)
 $moved = "$oldFolder\NorizonTaskManager.exe"
 Check "the program has only its new name" ((Test-Path $moved) -and -not (Test-Path "$oldFolder\TaskRadar.exe"))
+# Windows can finish deleting a shortcut a moment later, when another program still looks at it.
+for ($i = 0; $i -lt 20 -and (Test-Path $oldShortcut); $i++) { Start-Sleep -Milliseconds 250 }
+Write-Host "Start menu: new $(Test-Path $shortcut), old $(Test-Path $oldShortcut), after $($i * 250) ms"
 Check "and so has the Start menu" ((Test-Path $shortcut) -and -not (Test-Path $oldShortcut))
 Check "and the desktop" ((Test-Path "$desktop\Norizon Task Manager.lnk") -and -not (Test-Path "$desktop\Task Radar.lnk"))
 $listed = @(Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object { $_.DisplayName -match "Task Radar|Norizon Task Manager" })

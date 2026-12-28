@@ -261,10 +261,15 @@ fn history_said(folder: text, from: text, to: text, now: int) -> text or mistake
   if all.long == 0
     return "Nothing is known about this time. Norizon Task Manager was closed, or the PC was off. The last minute comes only when it is over."
   let out = ["from\tprocessor\tmemory\tread and written\tbusiest program"]
+  # Only the first line of a time without anything, because an assistant pays for each word.
+  let empty = false
   for i, one in parts
     if one.long == 0
-      push(out, f"{clock_text(start + i * each, true)}\tnothing known")
+      if not empty
+        push(out, f"{clock_text(start + i * each, true)}\tnothing known from here on")
+      empty = true
       continue
+    empty = false
     let most = 0.0
     let name = ""
     for busy in one.busy

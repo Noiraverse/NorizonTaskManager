@@ -478,6 +478,7 @@ fn test_assistant_history()
   try write_file(day, line_of_frame(Frame(at=at, long=60, load=30.0, busy=[Busy(name="cat", load=30.0)])) + "\n" + line_of_frame(Frame(at=at + 60, long=60, load=50.0, busy=[Busy(name="dog", load=50.0)])) + "\n")
   let said = try history_said(folder, "", "", at + 120)
   expect(contains(said, "dog 25.0%") and contains(said, "cat\t15.0%"))
+  expect(length(split(said, "nothing known")) == 2)
   let nothing = try history_said(folder, "2026-01-01 10:00", "2026-01-01 11:00", at)
   expect(starts_with(nothing, "Nothing is known"))
   let wrong = history_said(folder, "yesterday", "", at) else "a mistake"

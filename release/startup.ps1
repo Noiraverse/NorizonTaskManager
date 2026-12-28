@@ -264,7 +264,7 @@ foreach ($name in $files) { Check "the file $name is still there" (Test-Path "$f
 # Dark, like the other pictures in the README.
 Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" AppsUseLightTheme 0 -Type DWord
 $env:NOICE_SCRIPT = "$Out\demo.steps"
-"wait 300", "click Startup", "wait 200", "click 232,203", "wait 100", "expect Chat starts with Windows again.", "click 783,503", "wait 100", "expect Chat no longer starts with Windows.",
+"wait 300", "click Startup", "wait 200", "click 232,203", "wait 100", "expect Chat starts with Windows again.", "click 823,524", "wait 100", "expect Chat no longer starts with Windows.",
   "click 232,181", "wait 100", "expect Backup starts for everyone on this PC.", "missing Backup no longer", "save $Out\everyone.png",
   "click 60,203", 'click button "Switch on"', "wait 100", "click 60,225", 'click button "Switch off"', "wait 200", "save $Out\demo.png" | Set-Content $env:NOICE_SCRIPT
 $process = Start-Process $App -ArgumentList "--demo" -PassThru -Wait -RedirectStandardOutput "$Out\demo.said"
