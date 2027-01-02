@@ -24,13 +24,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # Noice and Noira are private, so this needs the secret NOIRA_TOKEN. Only this step gets it, and nothing keeps it.
       - name: Get Noice 0.1.0 and Noira 0.3.59
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.NOIRA_TOKEN }}
+          # gh wants a token, also for what anyone can read.
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git -c credential.helper= -c credential.helper='!gh auth git-credential' clone -q https://github.com/Nolygon/Noice build/noice
+          git clone -q https://github.com/Nolygon/Noice build/noice
           gh release download compiler-v0.3.59 --repo Nolygon/Noira --pattern noira.exe --dir build
       - name: Build
         shell: bash
