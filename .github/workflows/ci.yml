@@ -32,16 +32,17 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: Get Noice 0.1.0
-        uses: actions/checkout@v7
-        with:
-          repository: kynthesis/Noice
-          ref: 0ec3298f901a6f9c5efc2d443d37a046b4e39cf5c066cee96d32344d55cc8bb4
-          path: build/noice
-      - name: Get Noira 0.3.59
+      # Noice and Noira are private, so this needs the secret NOIRA_TOKEN. Only this step gets it, and nothing keeps it.
+      - name: Get Noice 0.1.0 and Noira 0.3.59
+        env:
+          GH_TOKEN: ${{ secrets.NOIRA_TOKEN }}
         run: |
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' clone -q https://github.com/Nolygon/Noice build/noice
+          gh release download compiler-v0.3.59 --repo Nolygon/Noira --pattern noira.exe --dir build
+      - name: Check them
+        run: |
+          git -C build/noice checkout -q 0ec3298f901a6f9c5efc2d443d37a046b4e39cf5c066cee96d32344d55cc8bb4
           cp -r build/noice/libraries libraries
-          curl -fsSL -o build/noira.exe https://github.com/kynthesis/Noira/releases/download/compiler-v0.3.59/noira.exe
           echo "c10fc4b219317530760e13d690c1f08b929f38f2d980ce398274ca44cbc1ed13  build/noira.exe" | sha256sum -c -
       - name: The tag is the version
         if: github.ref_type == 'tag'
